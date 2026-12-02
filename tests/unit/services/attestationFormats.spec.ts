@@ -167,13 +167,30 @@ describe('attestation formats, against statements captured from the FIDO conform
       await expect(verify(load('android-key'))).rejects.toThrow(/root certificate/i);
     });
 
-    it('verifies once the preset roots are cleared, which is what conformance mode does', async () => {
+    it('is refused once the roots are emptied, rather than trusting the chain it carries', async () => {
       SettingsService.setRootCertificates({ identifier: 'android-key', certificates: [] });
 
-      const result = await verify(load('android-key'));
+      await expect(verify(load('android-key'))).rejects.toThrow(/No root certificates/i);
+    });
 
-      expect(result.verified).toBe(true);
-      expect(result.registrationInfo?.fmt).toBe('android-key');
+    it('verifies against its conformance metadata statement, which is how a run supplies the root', async () => {
+      SettingsService.setRootCertificates({
+        identifier: 'android-key',
+        certificates: productionRoots,
+      });
+      const statement = JSON.parse(
+        fs.readFileSync(path.join(FIXTURE_DIR, 'android-key.statement.json'), 'utf8'),
+      );
+      await MetadataService.initialize({ mdsServers: [], statements: [statement] });
+
+      try {
+        const result = await verify(load('android-key'));
+
+        expect(result.verified).toBe(true);
+        expect(result.registrationInfo?.fmt).toBe('android-key');
+      } finally {
+        await MetadataService.initialize({ mdsServers: [], statements: [] });
+      }
     });
   });
 
