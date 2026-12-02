@@ -94,16 +94,44 @@ describe('applyConformanceMetadataOverrides', () => {
     expect(statements.map((statement: any) => statement.aaguid).sort()).toEqual(['deep', 'top']);
   });
 
-  it('clears the vendor attestation roots so statements supply the trust anchor', () => {
+  it('replaces the vendor attestation roots with the roots the statements carry', () => {
+    const one = Buffer.from('conformance root one').toString('base64');
+    const two = Buffer.from('conformance root two').toString('base64');
+    fs.writeFileSync(
+      path.join(tmpDir, 'a.json'),
+      JSON.stringify({ aaguid: 'a', attestationRootCertificates: [one, two] }),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, 'b.json'),
+      JSON.stringify({ aaguid: 'b', attestationRootCertificates: [one, ''] }),
+    );
+    fs.writeFileSync(path.join(tmpDir, 'c.json'), JSON.stringify({ aaguid: 'c' }));
+    process.env.FIDO_CONFORMANCE_METADATA_DIR = tmpDir;
+
     const spy = vi
       .spyOn(SettingsService, 'setRootCertificates')
       .mockImplementation(() => undefined);
 
     applyConformanceMetadataOverrides();
 
+    const expected = [one, two].map((root) => Uint8Array.from(Buffer.from(root, 'base64')));
     for (const identifier of ['apple', 'android-key', 'android-safetynet']) {
-      expect(spy).toHaveBeenCalledWith({ identifier, certificates: [] });
+      expect(spy).toHaveBeenCalledWith({ identifier, certificates: expected });
     }
+    spy.mockRestore();
+  });
+
+  it('never empties the vendor attestation roots when no statement carries one', () => {
+    fs.writeFileSync(path.join(tmpDir, 'bare.json'), JSON.stringify({ aaguid: 'bare' }));
+    process.env.FIDO_CONFORMANCE_METADATA_DIR = tmpDir;
+
+    const spy = vi
+      .spyOn(SettingsService, 'setRootCertificates')
+      .mockImplementation(() => undefined);
+
+    applyConformanceMetadataOverrides();
+
+    expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 

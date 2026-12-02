@@ -14,12 +14,13 @@ import getLogger from '../utils/logger.js';
 const logger = getLogger('conformanceMetadata');
 
 /**
- * Attestation formats whose preset root certificates have to be cleared.
+ * Attestation formats whose preset roots are swapped for the conformance roots.
  *
  * The tools sign their Apple, Android Key and SafetyNet statements with their
- * own test roots, so validating those against the real vendor roots fails every
- * one of those tests. Cleared, the library falls back to the roots carried in
- * the metadata statement, which is what a run supplies.
+ * own test roots, so the real vendor roots fail every one of those tests. The
+ * roots are replaced, never emptied: an empty list makes the library skip
+ * certificate path validation for Apple and SafetyNet altogether, and Android
+ * Key refuses every statement-less attestation.
  */
 const VENDOR_ROOT_IDENTIFIERS = ['apple', 'android-key', 'android-safetynet'] as const;
 
@@ -61,20 +62,45 @@ export function applyConformanceMetadataOverrides(): ConformanceMetadataOverride
     logger.info('Conformance MDS root certificate installed, replacing the FIDO production root.');
   }
 
-  for (const identifier of VENDOR_ROOT_IDENTIFIERS) {
-    SettingsService.setRootCertificates({ identifier, certificates: [] });
-  }
-  logger.info(
-    'Vendor attestation roots cleared, so conformance statements supply the trust anchor.',
-  );
-
   const statements = readStatements(process.env.FIDO_CONFORMANCE_METADATA_DIR);
   if (statements.length > 0) {
     overrides.statements = statements;
     logger.info(`Loaded ${statements.length} local conformance metadata statements.`);
   }
 
+  const attestationRoots = collectAttestationRoots(statements);
+  if (attestationRoots.length > 0) {
+    for (const identifier of VENDOR_ROOT_IDENTIFIERS) {
+      SettingsService.setRootCertificates({ identifier, certificates: attestationRoots });
+    }
+    logger.info(
+      `Vendor attestation roots replaced with ${attestationRoots.length} roots from the conformance statements.`,
+    );
+  } else {
+    logger.warn(
+      "No conformance statement carries an attestation root, so the vendor attestation roots stay in place and the tools' Apple, Android Key and SafetyNet statements will be refused.",
+    );
+  }
+
   return overrides;
+}
+
+function collectAttestationRoots(statements: MetadataStatement[]): Uint8Array<ArrayBuffer>[] {
+  const unique = new Set<string>();
+
+  for (const statement of statements) {
+    const roots: unknown = statement.attestationRootCertificates;
+    if (!Array.isArray(roots)) {
+      continue;
+    }
+    for (const root of roots) {
+      if (typeof root === 'string' && root.length > 0) {
+        unique.add(root);
+      }
+    }
+  }
+
+  return [...unique].map((root) => Uint8Array.from(Buffer.from(root, 'base64')));
 }
 
 function splitList(value: string | undefined): string[] {

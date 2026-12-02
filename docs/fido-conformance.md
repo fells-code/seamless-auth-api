@@ -139,10 +139,13 @@ conformance authenticator is refused as unlisted, every registration fails, and 
 tests that fail are the ones that depend on a registration having succeeded rather
 than the metadata tests themselves.
 
-Conformance mode also clears the preset Apple, Android Key and SafetyNet root
-certificates. The tools sign those statements with their own test roots, so
-validating against the real vendor roots cannot succeed; cleared, the roots carried
-in the metadata statement are used instead.
+Conformance mode also replaces the preset Apple, Android Key and SafetyNet root
+certificates with the attestation roots carried by the loaded statements. The tools
+sign those statements with their own test roots, so validating against the real
+vendor roots cannot succeed. The roots are replaced rather than emptied: an empty
+list would make Apple and SafetyNet skip certificate path validation entirely. If no
+statement carries an attestation root, the vendor roots stay in place and the log
+says so; the tools' Apple, Android Key and SafetyNet statements are then refused.
 
 Conformance mode also brings the metadata service up regardless of whether this
 deployment requests attestation, because the conformance surface honours the
