@@ -413,29 +413,48 @@ describe('the loop', () => {
     expect(readExportBatch).toHaveBeenCalledTimes(50);
   });
 
+  it('skips an enabled sink still backing off', async () => {
+    vi.mocked(AuditSink.findAll).mockResolvedValue([
+      { id: 'sink-1', nextAttemptAt: new Date(Date.now() + 60_000) },
+    ] as never);
+
+    expect(await runAuditSinkTick()).toBe(true);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('reports idle when no sink is enabled', async () => {
+    vi.mocked(AuditSink.findAll).mockResolvedValue([] as never);
+
+    expect(await runAuditSinkTick()).toBe(false);
+  });
+
   it('logs rather than throws when a sink or the tick fails', async () => {
     vi.mocked(AuditSink.findAll).mockResolvedValueOnce([{ id: 'sink-1' }] as never);
     transaction.mockRejectedValueOnce(new Error('database unavailable'));
-    await expect(runAuditSinkTick()).resolves.toBeUndefined();
+    await expect(runAuditSinkTick()).resolves.toBe(true);
 
     vi.mocked(AuditSink.findAll).mockRejectedValueOnce(new Error('database unavailable'));
-    await expect(runAuditSinkTick()).resolves.toBeUndefined();
+    await expect(runAuditSinkTick()).resolves.toBe(false);
   });
 
-  it('ticks once a second and never overlaps', async () => {
+  it('polls every 30 seconds while no sink is enabled, and at once when one is created', async () => {
     vi.useFakeTimers();
-    let release: () => void = () => {};
-    vi.mocked(AuditSink.findAll).mockImplementation(
-      () => new Promise((done) => (release = () => done([]))) as never,
-    );
+    vi.mocked(AuditSink.findAll).mockResolvedValue([] as never);
 
-    const timer = startAuditSinkDelivery();
-    await vi.advanceTimersByTimeAsync(3000);
+    const poller = startAuditSinkDelivery();
+    await vi.advanceTimersByTimeAsync(1000);
     expect(AuditSink.findAll).toHaveBeenCalledTimes(1);
-
-    release();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(AuditSink.findAll).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);
     expect(AuditSink.findAll).toHaveBeenCalledTimes(2);
-    clearInterval(timer);
+
+    bounds('42', '1');
+    vi.mocked(AuditSink.create).mockImplementation(async (values: any) => sink(values));
+    await createSink({ name: 'SIEM', settings: settings(), enabled: true }, null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(AuditSink.findAll).toHaveBeenCalledTimes(3);
+
+    poller.stop();
   });
 });

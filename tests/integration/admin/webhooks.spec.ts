@@ -2,6 +2,17 @@ import { Application } from 'express';
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { query, transaction } = vi.hoisted(() => {
+  const query = vi.fn();
+  const transaction = vi.fn(async (fn: (t: unknown) => unknown) => fn({}));
+  return { query, transaction };
+});
+
+vi.mock('../../../src/models/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/models/index.js')>();
+  return { ...actual, getSequelize: () => ({ query, transaction }) };
+});
+
 vi.mock('../../../src/lib/calloutTransport.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/lib/calloutTransport.js')>();
   return { ...actual, calloutRequest: vi.fn() };
@@ -106,6 +117,7 @@ describe('webhook endpoints', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.secret).toMatch(/^whsec_/);
+    expect(transaction).toHaveBeenCalledTimes(1);
     // The audit log is permanent, so a token in the query string must not reach it.
     expect(AuthEventService.log).toHaveBeenCalledWith(
       expect.objectContaining({

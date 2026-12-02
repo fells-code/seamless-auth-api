@@ -31,6 +31,7 @@ import {
   signedCalloutHeaders,
 } from '../lib/calloutSigning.js';
 import { CalloutError, calloutRequest, calloutUrlProblem } from '../lib/calloutTransport.js';
+import { type DeliveryPoller, startDeliveryPoller } from '../lib/deliveryPoller.js';
 import { getSequelize } from '../models/index.js';
 import { User } from '../models/users.js';
 import { WebhookDelivery, type WebhookDeliveryAttributes } from '../models/webhookDeliveries.js';
@@ -148,15 +149,38 @@ export async function createEndpoint(
   assertSecretKey();
 
   const secret = generateCalloutSecret();
-  const endpoint = await WebhookEndpoint.create({
-    url: input.url,
-    description: input.description ?? null,
-    eventTypes: input.eventTypes,
-    enabled: input.enabled ?? true,
-    createdBy: actorUserId,
-    ...secretColumns(secret),
+  const sequelize = getSequelize();
+  const endpoint = await sequelize.transaction(async (transaction) => {
+    // Dispatch does not run while no endpoint exists, so the cursor may be far behind. The first
+    // endpoint starts it at the newest row, under the dispatch lock, so turning webhooks on does
+    // not replay what happened while there were none (ADR 0005, D2).
+    await sequelize.query('SELECT pg_advisory_xact_lock(:key)', {
+      replacements: { key: DISPATCH_LOCK_KEY },
+      transaction,
+    });
+    if ((await WebhookEndpoint.count({ transaction })) === 0) {
+      await sequelize.query(
+        `INSERT INTO public.event_dispatch_cursors (name, "lastSeq", "updatedAt")
+         SELECT :name, coalesce(max(seq), 0), now() FROM public.auth_events
+         ON CONFLICT (name) DO UPDATE SET "lastSeq" = EXCLUDED."lastSeq", "updatedAt" = now()`,
+        { replacements: { name: CURSOR_NAME }, transaction },
+      );
+    }
+
+    return WebhookEndpoint.create(
+      {
+        url: input.url,
+        description: input.description ?? null,
+        eventTypes: input.eventTypes,
+        enabled: input.enabled ?? true,
+        createdBy: actorUserId,
+        ...secretColumns(secret),
+      },
+      { transaction },
+    );
   });
 
+  poller?.wake();
   return { endpoint, secret };
 }
 
@@ -197,6 +221,7 @@ export async function updateEndpoint(id: string, input: UpdateWebhookEndpointReq
       )[0]
     : 0;
 
+  if (reenabling) poller?.wake();
   return { endpoint, released };
 }
 
@@ -624,35 +649,39 @@ export async function pruneDeliveries(at: Date = now()) {
   });
 }
 
-const TICK_MS = 1000;
-const PRUNE_EVERY_TICKS = 3600;
+const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+let lastPrunedAt = 0;
+let poller: DeliveryPoller | null = null;
 
-/** One pass of dispatch and delivery. Errors are logged, not thrown, so the loop keeps running. */
-export async function runWebhookTick(tick: number) {
+/**
+ * One pass of dispatch and delivery. Returns whether any endpoint exists, which decides how soon
+ * the next pass runs. Deliveries cascade with their endpoint, so with none there is nothing to
+ * send or prune. Errors are logged, not thrown, so the loop keeps running.
+ */
+export async function runWebhookTick(at: number = Date.now()): Promise<boolean> {
   try {
+    if ((await WebhookEndpoint.count()) === 0) return false;
+
     while ((await dispatchWebhooks()) === DISPATCH_BATCH) {
       // A full batch means more rows are waiting.
     }
     while ((await deliverDue()) === DELIVERY_BATCH) {
       // Likewise for due deliveries.
     }
-    if (tick % PRUNE_EVERY_TICKS === 0) await pruneDeliveries();
+    if (at - lastPrunedAt >= PRUNE_INTERVAL_MS) {
+      lastPrunedAt = at;
+      await pruneDeliveries();
+    }
+    return true;
   } catch (error) {
     logger.error(`Webhook tick failed: ${(error as Error).message}`);
+    return false;
   }
 }
 
-/** Polls once a second. The loop is cheap when idle: two indexed reads. */
+/** Polls once a second while an endpoint exists, otherwise every 30 seconds with one count. */
 export function startWebhookDelivery() {
-  let tick = 0;
-  let running = false;
-  const timer = setInterval(() => {
-    if (running) return;
-    running = true;
-    void runWebhookTick(tick++).finally(() => {
-      running = false;
-    });
-  }, TICK_MS);
-  timer.unref();
-  return timer;
+  poller?.stop();
+  poller = startDeliveryPoller(() => runWebhookTick());
+  return poller;
 }
