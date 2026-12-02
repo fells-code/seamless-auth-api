@@ -12,6 +12,7 @@ vi.mock('../../../src/models/index.js', () => ({
 
 vi.mock('../../../src/models/webhookEndpoints.js', () => ({
   WebhookEndpoint: {
+    count: vi.fn(),
     findAll: vi.fn(),
     findByPk: vi.fn(),
     create: vi.fn(),
@@ -160,6 +161,38 @@ describe('endpoints', () => {
       description: 'CRM',
       enabled: false,
     });
+  });
+
+  it('starts the dispatch cursor at the newest event when it creates the first endpoint', async () => {
+    vi.mocked(WebhookEndpoint.count).mockResolvedValue(0);
+    vi.mocked(WebhookEndpoint.create).mockImplementation(async (values: any) => endpoint(values));
+
+    await createEndpoint(
+      { url: 'https://hooks.example.com/a', eventTypes: ['user.created'] },
+      null,
+    );
+
+    const sql = query.mock.calls.map(([statement]) => statement as string);
+    expect(sql[0]).toContain('pg_advisory_xact_lock');
+    expect(sql[0]).not.toContain('try');
+    expect(sql[1]).toContain('coalesce(max(seq), 0)');
+    expect(sql[1]).toContain('ON CONFLICT (name) DO UPDATE');
+    expect(vi.mocked(WebhookEndpoint.create).mock.calls[0][1]).toEqual({
+      transaction: { id: 'tx' },
+    });
+  });
+
+  it('leaves the cursor alone when an endpoint already exists', async () => {
+    vi.mocked(WebhookEndpoint.count).mockResolvedValue(2);
+    vi.mocked(WebhookEndpoint.create).mockImplementation(async (values: any) => endpoint(values));
+
+    await createEndpoint(
+      { url: 'https://hooks.example.com/a', eventTypes: ['user.created'] },
+      null,
+    );
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain('pg_advisory_xact_lock');
   });
 
   it('refuses a URL no callout may reach', async () => {
@@ -764,38 +797,62 @@ describe('the delivery loop', () => {
     expect(cutoff.toISOString()).toBe('2026-10-08T12:00:00.000Z');
   });
 
-  it('runs dispatch and delivery until each comes back short, and prunes on the hour', async () => {
+  it('runs dispatch and delivery until each comes back short, and prunes hourly', async () => {
     query.mockImplementation(async (sql: string) =>
       sql.includes('pg_try_advisory_xact_lock') ? [{ locked: false }] : [],
     );
     vi.mocked(WebhookDelivery.destroy).mockResolvedValue(0 as never);
+    vi.mocked(WebhookEndpoint.count).mockResolvedValue(1);
 
-    await runWebhookTick(0);
+    const hour = 60 * 60 * 1000;
+    expect(await runWebhookTick(10 * hour)).toBe(true);
     expect(WebhookDelivery.destroy).toHaveBeenCalledTimes(1);
 
-    await runWebhookTick(1);
+    await runWebhookTick(10 * hour + 1000);
     expect(WebhookDelivery.destroy).toHaveBeenCalledTimes(1);
+
+    await runWebhookTick(11 * hour);
+    expect(WebhookDelivery.destroy).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads nothing past one count while no endpoint exists', async () => {
+    vi.mocked(WebhookEndpoint.count).mockResolvedValue(0);
+
+    expect(await runWebhookTick()).toBe(false);
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(WebhookDelivery.destroy).not.toHaveBeenCalled();
   });
 
   it('keeps going after a failed tick', async () => {
+    vi.mocked(WebhookEndpoint.count).mockResolvedValue(1);
     transaction.mockRejectedValue(new Error('database down'));
 
-    await expect(runWebhookTick(1)).resolves.toBeUndefined();
+    await expect(runWebhookTick()).resolves.toBe(false);
   });
 
-  it('polls once a second and skips a tick while one is running', async () => {
+  it('polls every 30 seconds while no endpoint exists, and at once when one is created', async () => {
     vi.useFakeTimers();
-    let release: () => void = () => {};
-    transaction.mockImplementation(
-      () => new Promise((resolve) => (release = () => resolve(0))) as never,
+    vi.mocked(WebhookEndpoint.count).mockResolvedValue(0);
+
+    const poller = startWebhookDelivery();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(WebhookEndpoint.count).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(WebhookEndpoint.count).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(WebhookEndpoint.count).toHaveBeenCalledTimes(2);
+
+    vi.mocked(WebhookEndpoint.create).mockImplementation(async (values: any) => endpoint(values));
+    await createEndpoint(
+      { url: 'https://hooks.example.com/a', eventTypes: ['user.created'] },
+      null,
     );
+    // One count inside the create, one from the tick it woke.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(WebhookEndpoint.count).toHaveBeenCalledTimes(4);
 
-    const timer = startWebhookDelivery();
-    await vi.advanceTimersByTimeAsync(1000);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(transaction).toHaveBeenCalledTimes(1);
-
-    release();
-    clearInterval(timer);
+    poller.stop();
   });
 });

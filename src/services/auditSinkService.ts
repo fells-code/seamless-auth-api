@@ -10,7 +10,7 @@ import type {
   CreateAuditSinkRequest,
   UpdateAuditSinkRequest,
 } from '@seamless-auth/types';
-import { Op, QueryTypes } from 'sequelize';
+import { QueryTypes } from 'sequelize';
 
 import {
   eventRecord,
@@ -18,6 +18,7 @@ import {
   sinkDestinationProblem,
   testRecord,
 } from '../lib/auditSinkTransport.js';
+import { type DeliveryPoller, startDeliveryPoller } from '../lib/deliveryPoller.js';
 import { AuditSink } from '../models/auditSinks.js';
 import { getSequelize } from '../models/index.js';
 import getLogger from '../utils/logger.js';
@@ -122,7 +123,7 @@ export async function createSink(input: CreateAuditSinkRequest, actorUserId: str
   assertSettings(input.settings);
   const cursorSeq = await startingCursor(input.startAfterSeq);
 
-  return AuditSink.create({
+  const sink = await AuditSink.create({
     name: input.name,
     kind: input.settings.kind,
     settings: input.settings,
@@ -130,6 +131,9 @@ export async function createSink(input: CreateAuditSinkRequest, actorUserId: str
     cursorSeq: String(cursorSeq),
     createdBy: actorUserId,
   });
+
+  poller?.wake();
+  return sink;
 }
 
 /** A change of settings or a re-enable is tried at once rather than after the backoff. */
@@ -147,6 +151,7 @@ export async function updateSink(id: string, input: UpdateAuditSinkRequest) {
     nextAttemptAt: null,
   });
 
+  poller?.wake();
   return sink;
 }
 
@@ -251,34 +256,31 @@ async function drainSink(id: string) {
   }
 }
 
-/** One pass over every enabled sink that is due. Errors are logged, not thrown. */
-export async function runAuditSinkTick() {
+let poller: DeliveryPoller | null = null;
+
+/**
+ * One pass over every enabled sink that is due. Returns whether any sink is enabled, which
+ * decides how soon the next pass runs. Errors are logged, not thrown.
+ */
+export async function runAuditSinkTick(): Promise<boolean> {
   try {
     const sinks = await AuditSink.findAll({
-      attributes: ['id'],
-      where: {
-        enabled: true,
-        [Op.or]: [{ nextAttemptAt: null }, { nextAttemptAt: { [Op.lte]: now() } }],
-      },
+      attributes: ['id', 'nextAttemptAt'],
+      where: { enabled: true },
     });
-    await Promise.all(sinks.map((sink) => drainSink(sink.id)));
+    const at = now();
+    const due = sinks.filter((sink) => !sink.nextAttemptAt || sink.nextAttemptAt <= at);
+    await Promise.all(due.map((sink) => drainSink(sink.id)));
+    return sinks.length > 0;
   } catch (error) {
     logger.error(`Audit sink tick failed: ${(error as Error).message}`);
+    return false;
   }
 }
 
-const TICK_MS = 1000;
-
-/** Polls once a second, like webhook delivery. Idle, it is one read of a small table. */
+/** Polls once a second while a sink is enabled, otherwise every 30 seconds. */
 export function startAuditSinkDelivery() {
-  let running = false;
-  const timer = setInterval(() => {
-    if (running) return;
-    running = true;
-    void runAuditSinkTick().finally(() => {
-      running = false;
-    });
-  }, TICK_MS);
-  timer.unref();
-  return timer;
+  poller?.stop();
+  poller = startDeliveryPoller(runAuditSinkTick);
+  return poller;
 }
