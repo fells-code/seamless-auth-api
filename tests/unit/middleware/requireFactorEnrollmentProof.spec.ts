@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { requireFactorEnrollmentProof } from '../../../src/middleware/requireFactorEnrollmentProof';
@@ -90,7 +91,7 @@ describe('requireFactorEnrollmentProof', () => {
       await requireFactorEnrollmentProof(buildReq(), res, next);
 
       expect(TotpCredential.count).toHaveBeenCalledWith({
-        where: { userId: 'user-1', enabled: true },
+        where: { userId: 'user-1', enabled: true, verifiedAt: { [Op.lt]: expect.any(Date) } },
       });
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: 'step_up_required' }));
     });
@@ -102,6 +103,40 @@ describe('requireFactorEnrollmentProof', () => {
       await requireFactorEnrollmentProof(buildReq(), res, next);
 
       expect(next).toHaveBeenCalled();
+    });
+  });
+
+  describe('an account whose factors were all added during this sign-in', () => {
+    it('counts only factors from before the sign-in', async () => {
+      const signedInAt = new Date(Date.now() - 2 * MINUTE_MS);
+      withSession({ chainStartedAt: signedInAt, createdAt: signedInAt, authTime: signedInAt });
+
+      await requireFactorEnrollmentProof(buildReq(), res, next);
+
+      expect(Credential.count).toHaveBeenCalledWith({
+        where: { userId: 'user-1', createdAt: { [Op.lt]: signedInAt } },
+      });
+      expect(TotpCredential.count).toHaveBeenCalledWith({
+        where: { userId: 'user-1', enabled: true, verifiedAt: { [Op.lt]: signedInAt } },
+      });
+    });
+
+    it('passes a recent sign-in, as an account with no factor does', async () => {
+      withSession({ authTime: new Date(Date.now() - 2 * MINUTE_MS) });
+
+      await requireFactorEnrollmentProof(buildReq(), res, next);
+
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('counts every factor when the sign-in time cannot be read', async () => {
+      (Credential.count as any).mockResolvedValue(1);
+      withSession({ chainStartedAt: null, createdAt: null, stepUpVerifiedAt: null });
+
+      await requireFactorEnrollmentProof(buildReq(), res, next);
+
+      expect(Credential.count).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: 'step_up_required' }));
     });
   });
 

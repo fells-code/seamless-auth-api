@@ -5,11 +5,13 @@
  */
 
 import { NextFunction, Request, Response } from 'express';
+import { Op } from 'sequelize';
 
 import { Credential } from '../models/credentials.js';
 import { TotpCredential } from '../models/totpCredentials.js';
 import {
   findCurrentSession,
+  findSessionSignInTime,
   FIRST_FACTOR_SIGN_IN_MAX_AGE_SECONDS,
   getStepUpStatusFromSession,
   serializeStepUpStatus,
@@ -20,10 +22,19 @@ import {
   refuseDeviceSessionWithoutStepUp,
 } from './requireDeviceSessionStepUp.js';
 
-async function hasStepUpFactor(userId: string) {
+/**
+ * Only a factor from before the session's sign-in can satisfy a step-up, so only one of those
+ * makes the account prove itself with a step-up. Counting one added during this session would
+ * demand a step-up nothing can pass, stranding a new user between their first passkey and
+ * their recovery codes. When the sign-in time cannot be read, every factor counts.
+ */
+async function hasStepUpFactor(userId: string, signedInAt: Date | null) {
+  const before = signedInAt ? { [Op.lt]: signedInAt } : undefined;
   const [passkeys, totp] = await Promise.all([
-    Credential.count({ where: { userId } }),
-    TotpCredential.count({ where: { userId, enabled: true } }),
+    Credential.count({ where: before ? { userId, createdAt: before } : { userId } }),
+    TotpCredential.count({
+      where: before ? { userId, enabled: true, verifiedAt: before } : { userId, enabled: true },
+    }),
   ]);
 
   return passkeys > 0 || totp > 0;
@@ -61,7 +72,7 @@ export const requireFactorEnrollmentProof: DeviceStepUpAwareHandler = async (
     return;
   }
 
-  if (await hasStepUpFactor(userId)) {
+  if (await hasStepUpFactor(userId, await findSessionSignInTime(session))) {
     const status = getStepUpStatusFromSession(session);
 
     if (!status.fresh) {
