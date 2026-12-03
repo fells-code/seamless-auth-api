@@ -5,7 +5,7 @@
  */
 
 import { NextFunction, Request, RequestHandler, Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
 import { getSystemConfig } from '../config/getSystemConfig.js';
 import { validateOidcEdgeServiceToken } from './authenticateServiceToken.js';
@@ -43,32 +43,59 @@ async function oidcEdgeGuard(req: Request, res: Response, next: NextFunction) {
 export const requireOidcEdge = oidcEdgeGuard as SecuritySchemeAwareHandler;
 requireOidcEdge.seamlessSecurityScheme = OIDC_EDGE_SECURITY_SCHEME;
 
-// A fixed ceiling rather than a config key: it exists so a misbehaving edge cannot flood
-// the store, and a correct one at sign-in rates stays far below it.
+// Fixed ceilings rather than config keys: they exist so a misbehaving edge cannot flood the
+// store, and a correct one at sign-in rates stays far below them.
 const PAYLOAD_WRITES_PER_MINUTE_PER_MODEL = 6000;
+const SIGNATURES_PER_MINUTE = 3000;
+const EVENTS_PER_MINUTE = 3000;
 
-function fixedLimiter(limit: number, key: (req: Request) => string) {
+// One end client may take a fifth of each ceiling, so no single one can spend it for the rest.
+const CLIENT_SHARE = 5;
+
+function trustedClientKey(req: Request): string | null {
+  const address = (req as Request & { trustedClientIp?: string }).trustedClientIp;
+
+  return address ? ipKeyGenerator(address) : null;
+}
+
+function limiter(
+  limit: number,
+  key: (req: Request) => string,
+  skip: (req: Request) => boolean = rateLimitsDisabled,
+) {
   return rateLimit({
     windowMs: 60 * 1000,
     limit,
     keyGenerator: key,
     standardHeaders: true,
     legacyHeaders: false,
-    skip: rateLimitsDisabled,
+    skip,
     message: TOO_MANY_REQUESTS_BODY,
   });
 }
 
-// Each refused signature and each event writes an audit row.
-export const oidcSignLimiter = fixedLimiter(3000, () => 'oidc-sign');
-export const oidcEventLimiter = fixedLimiter(3000, () => 'oidc-events');
+/**
+ * A ceiling for each end client ahead of the shared one. The edge names the client with
+ * `x-seamless-client-ip`, which `applyTrustedClientContext` honours only beside a valid
+ * service token. A call that names none (an edge that predates this, or work outside a
+ * browser request) meets the shared ceiling alone.
+ */
+function perClientThenShared(limit: number, scope: (req: Request) => string): RequestHandler[] {
+  return [
+    limiter(
+      Math.ceil(limit / CLIENT_SHARE),
+      (req) => `${scope(req)}:client:${trustedClientKey(req)}`,
+      (req) => rateLimitsDisabled() || trustedClientKey(req) === null,
+    ),
+    limiter(limit, scope),
+  ];
+}
 
-export const oidcPayloadWriteLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  limit: PAYLOAD_WRITES_PER_MINUTE_PER_MODEL,
-  keyGenerator: (req) => `oidc-payload:${String(req.params.model)}`,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: rateLimitsDisabled,
-  message: TOO_MANY_REQUESTS_BODY,
-});
+// Each refused signature and each event writes an audit row.
+export const oidcSignLimiters = perClientThenShared(SIGNATURES_PER_MINUTE, () => 'oidc-sign');
+export const oidcEventLimiters = perClientThenShared(EVENTS_PER_MINUTE, () => 'oidc-events');
+
+export const oidcPayloadWriteLimiters = perClientThenShared(
+  PAYLOAD_WRITES_PER_MINUTE_PER_MODEL,
+  (req) => `oidc-payload:${String(req.params.model)}`,
+);

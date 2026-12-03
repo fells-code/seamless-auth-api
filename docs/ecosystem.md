@@ -119,6 +119,9 @@ It builds on `@seamless-auth/express` for first-party sign-in and calls the
   version, or one that answers 404 because `oidc_provider_enabled` is off.
 - **Breaks if changed here:** any `/oidc/*` route, request or response shape, the `/oidc/sign`
   refusal codes, the `acr`/`amr` derivation, or the service-token check.
+- Forwards the end client's address in `x-seamless-client-ip`. The `/oidc/*` limiters count
+  each client by it (honoured only beside the provider's service token), so an edge that stops
+  sending it falls back to the shared ceilings alone.
 
 ## Tier 2 — downstream consumers (transitively affected)
 
