@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "apiVersion": "0.24.2",
+  "apiVersion": "0.24.3",
   "session": {
     "subject": "sub",
     "token": "token",
