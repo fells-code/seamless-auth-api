@@ -56,9 +56,9 @@ import {
 } from '../controllers/oidcEdge.js';
 import { createRouter } from '../lib/createRouter.js';
 import {
-  oidcEventLimiter,
-  oidcPayloadWriteLimiter,
-  oidcSignLimiter,
+  oidcEventLimiters,
+  oidcPayloadWriteLimiters,
+  oidcSignLimiters,
   requireOidcEdge,
 } from '../middleware/requireOidcEdge.js';
 import { ErrorSchema, MessageSchema } from '../schemas/generic.responses.js';
@@ -91,7 +91,7 @@ oidcRouter.put(
   '/payloads/:model/:id',
   {
     ...edge,
-    middleware: [requireOidcEdge, oidcPayloadWriteLimiter],
+    middleware: [requireOidcEdge, ...oidcPayloadWriteLimiters],
     summary: 'Store a provider record',
     schemas: {
       params: OidcPayloadParamsSchema,
@@ -182,7 +182,7 @@ oidcRouter.post(
   '/sign',
   {
     ...edge,
-    middleware: [requireOidcEdge, oidcSignLimiter],
+    middleware: [requireOidcEdge, ...oidcSignLimiters],
     summary: 'Sign a provider token the API would issue itself',
     schemas: {
       body: OidcSignRequestSchema,
@@ -307,7 +307,7 @@ oidcRouter.post(
   '/events',
   {
     ...edge,
-    middleware: [requireOidcEdge, oidcEventLimiter],
+    middleware: [requireOidcEdge, ...oidcEventLimiters],
     summary: 'Record a provider audit event',
     schemas: {
       body: OidcEdgeEventSchema,
