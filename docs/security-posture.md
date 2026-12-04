@@ -51,7 +51,8 @@ separated from every account that has one. It offers one fabricated credential i
 ### How a decoy is built
 
 Everything derives from one HMAC over the normalised identifier, keyed with
-`DECOY_SUBJECT_SECRET` (falling back to `SEAMLESS_SERVICE_TOKEN`). That gives three
+`DECOY_SUBJECT_SECRET`. Production refuses to start without it, and it never falls back to
+`SEAMLESS_SERVICE_TOKEN` (see [configuration](./configuration.md)). That gives three
 properties:
 
 - **Stable.** The same unknown identifier yields the same subject every time. A real
@@ -261,10 +262,18 @@ belongs to is refused rather than given a new window. Account recovery leans on 
 is at least an hour, so completing a request always takes a new attempt that proves the channel
 again (see [Account recovery](account-recovery.md#coming-back-after-the-delay)).
 
-Every continuation endpoint that accepts an ephemeral token is behind the
-OTP, magic-link, or registration rate limiters, which are keyed per IP, per identity and attempt,
-and per identity across attempts (see [Code and link sends per address](#code-and-link-sends-per-address)),
-so replay cannot be used to generate OTPs in bulk. An ephemeral token also cannot be exchanged for anything
+Every continuation endpoint that sends an OTP code or a magic link, or verifies a code, is behind
+the OTP or magic-link rate limiters, which are keyed per IP, per identity and attempt, and per identity
+across attempts (see [Code and link sends per address](#code-and-link-sends-per-address)), so
+replay cannot be used to generate OTPs in bulk. Three endpoints that accept an ephemeral token
+have only the global per-IP limiter: `POST /webauthn/login/start`, `POST /webauthn/login/finish`
+and `GET /magic-link/check`. None of them sends a message. Each call to
+`/webauthn/login/start` for an account with a passkey stores a new `webauthn_challenges` row
+(the attempt's earlier challenge is marked spent, and no job deletes either), and for an
+account with no usable passkey it records `login_failed`, which counts toward that account's
+lockout. Moving them behind the flow
+limiters is tracked in [issue #600](https://github.com/fells-code/seamless-auth-api/issues/600).
+An ephemeral token also cannot be exchanged for anything
 on its own: it authorizes a continuation step that still requires the OTP code, the magic-link
 token, or a WebAuthn assertion.
 
@@ -627,7 +636,8 @@ be read, the account is treated as locked (see [An unknown count means locked](#
 
 ## Code and link sends per address
 
-**Posture: one attempt cannot spend or void another attempt's codes or links.**
+**Posture: one attempt cannot spend another attempt's send allowance or void its magic links.
+OTP codes are one per account and channel, so a new code from any attempt replaces the last.**
 
 The same thing that makes lockout a denial-of-service lever applies to message sends: `/login`
 mints an ephemeral token from an address alone, so anyone can start attempts for someone else's
@@ -645,9 +655,16 @@ methods unavailable to the owner.
   10; the magic link cap equals `magicLink.perIp`, so one location can just reach it.
 - **Links.** Requesting a magic link expires only earlier links from the same attempt. A link
   another attempt is waiting on stays usable until it expires or is used.
+- **Codes.** An account holds one pending email code and one pending phone code, stored on the
+  user row ([`src/utils/otp.ts`](../src/utils/otp.ts)). Every send for that channel, from any
+  attempt, replaces it, so a code the owner received stops working as soon as someone else's
+  attempt sends another, and the owner has to request a new one. The per-attempt and
+  per-address limits above bound how often that can happen. Per-attempt codes are tracked in
+  [issue #600](https://github.com/fells-code/seamless-auth-api/issues/600).
 
-What remains: a stranger with several network locations can still fill the per-address cap for the
-window, and the owner then waits it out, as with lockout. Wrong codes from every attempt still
+What remains: a stranger can void the owner's pending code with each send, up to the per-address
+cap. A stranger with several network locations can fill that cap for the window, and the owner
+then waits it out, as with lockout. Wrong codes from every attempt still
 count toward lockout together, because lockout is per account (see [Account lockout](#account-lockout)).
 
 ## Recovery codes and lockout
@@ -906,7 +923,9 @@ Adding a factor needs proof as well. Passkey and TOTP enrollment, phone registra
 recovery code generation answer `403 step_up_required` until an account that already has a
 passkey or TOTP has stepped up, and `403 reauthentication_required` to an account with neither
 whose sign-in is more than five minutes old. A recovery session is exempt, since enrolling is
-what it is for. Deleting a passkey (`DELETE /users/credentials`) also needs a fresh step-up.
+what it is for. Deleting a passkey (`DELETE /users/credentials`) and deleting one's own account
+(`DELETE /users/delete`) also need a fresh step-up, so an account with no passkey or TOTP cannot
+delete itself; an administrator can.
 
 ### What is still accepted
 

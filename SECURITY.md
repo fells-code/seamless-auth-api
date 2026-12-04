@@ -14,8 +14,8 @@ to upgrade.
 
 | Version          | Supported |
 | ---------------- | --------- |
-| 0.19.x (latest)  | Yes       |
-| 0.18.x and older | No        |
+| 0.24.x (latest)  | Yes       |
+| 0.23.x and older | No        |
 
 Under 0.x a minor release can contain breaking changes. Read the
 [CHANGELOG](./CHANGELOG.md) before upgrading across a minor version.

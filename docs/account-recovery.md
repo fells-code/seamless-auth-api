@@ -122,9 +122,15 @@ The attempt cannot be kept alive instead. Every token re-minted within an attemp
 by an OTP resend, expires when the attempt's first token did, so the request can only be
 completed on an attempt that proved the channel within the last few minutes.
 
-Starting is not enough to disturb anything: anyone who knows an address can start, so only
-a verified code opens, resumes or cancels a request. Five wrong codes on a resume void
-that code and leave the open request as it was.
+Anyone who knows an address can start, so only a verified code opens, resumes or cancels a
+request, and starting never changes an open request's state, its clock or its notices. It
+does change which code resumes it. An open request holds one resume code, and every start on
+its channel replaces that code with a new one bound to the new attempt. A start by someone
+else while the owner is typing their code makes the owner's code fail (without spending the
+failure budget, since it no longer matches the owner's attempt), and the owner starts again.
+Per-attempt resume codes are tracked in
+[issue #600](https://github.com/fells-code/seamless-auth-api/issues/600). Five wrong codes on
+a resume void that code and leave the open request as it was.
 
 ### Failure budget
 
@@ -150,8 +156,10 @@ off, and a request id from another account answers `404`.
 ### Notes
 
 - Account lockout does not block recovery, since lockout is what someone recovering may be
-  locked out by. Wrong codes are limited per request as above, and every route sits behind
-  the OTP flow rate limits.
+  locked out by. Wrong codes are limited per request as above. Every route that takes a
+  pre-auth token sits behind the OTP flow rate limits (per IP and per identity), and
+  `/recovery/cancel` behind the per-IP one. Listing and cancelling with an access session
+  have only the global limiter.
 - A pre-auth token for an identifier with no account gets the answers a real account with
   no verified address gets, and nothing is stored or sent for it.
 - Under external delivery the code arrives with `purpose: "account_recovery"`, so an

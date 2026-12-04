@@ -108,10 +108,10 @@ Among roles of one kind, sets apply in role-name order, so the last name alphabe
 
 `calloutTransport.ts` serves webhooks, hooks and sinks:
 
-- `https` only in production, no userinfo, never the API's own issuer host.
+- `https` only in production, no userinfo, and not the API's own issuer host. That check compares host names exactly, so a trailing dot (`auth.example.com.`) or another DNS name for the same server is not caught by it ([#601](https://github.com/fells-code/seamless-auth-api/issues/601)).
 - DNS resolves inside the socket's `lookup`, and every address a name resolves to must be allowed, which defeats rebinding.
 - Link-local, unspecified, multicast and broadcast addresses are never reachable, in any mode, for any host.
-- Other private and loopback addresses are refused in production unless the host is listed in `CALLOUT_PRIVATE_HOSTS`. It is an env var, so nothing written through the API can widen it, and it is separate from `OAUTH_PROVIDER_PRIVATE_HOSTS`, so allowing an internal hook service does not also allow it as an identity provider.
+- Other private and loopback addresses are refused in production unless the host is listed in `CALLOUT_PRIVATE_HOSTS`. It is an env var, so nothing written through the API can widen it, and it is checked separately from `OAUTH_PROVIDER_PRIVATE_HOSTS`, so allowing an internal hook service does not also allow it as an identity provider. The checks run when a connection opens. Callouts and OAuth provider requests both use Node's global keep-alive agent, whose connection pool is keyed by destination and not by the lookup that checked it, so a callout can reuse an open connection that a provider request made to a host listed only in `OAUTH_PROVIDER_PRIVATE_HOSTS` and skip its own check. A dedicated agent per policy is tracked in [#601](https://github.com/fells-code/seamless-auth-api/issues/601).
 - Redirects are never followed. Responses are capped at 64 KiB. The deadline covers the whole request, so a destination that trickles bytes cannot hold a sign-in open.
 - URLs are checked when written and again at connect time.
 - Failures are reported as `refused`, `misconfigured`, `timed_out`, `connection_failed`, `http_status`, `invalid_response` or `too_large`, never with the resolved address or the socket's error text, so the delivery log cannot be used to map the internal network. `refused` means the API would not connect to the destination's address; `misconfigured` means the destination's own settings cannot be used, so no call was attempted.
