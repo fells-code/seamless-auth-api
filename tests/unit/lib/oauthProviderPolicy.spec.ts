@@ -368,6 +368,28 @@ describe('guardedRequest', () => {
 
   const url = (path: string) => new URL(`http://idp.corp.example:${port}${path}`);
 
+  it('opens a connection of its own for every request', async () => {
+    const sockets = new Set<unknown>();
+    const probe = createServer((req, res) => {
+      sockets.add(req.socket);
+      res.setHeader('connection', 'keep-alive');
+      res.end('{}');
+    });
+    await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
+    const probeUrl = new URL(
+      `http://idp.corp.example:${(probe.address() as AddressInfo).port}/token`,
+    );
+
+    try {
+      await (await guardedRequest(probeUrl, {}, allowLocal)).text();
+      await (await guardedRequest(probeUrl, {}, allowLocal)).text();
+      expect(sockets.size).toBe(2);
+    } finally {
+      probe.closeAllConnections();
+      await new Promise<void>((done) => probe.close(() => done()));
+    }
+  });
+
   it('lets providerFetch reach a private provider outside production', async () => {
     const response = await providerFetch(url('/token'), { method: 'POST' }, {});
 

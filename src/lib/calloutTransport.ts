@@ -44,8 +44,12 @@ function isProduction(env: EnvSource) {
   return env.NODE_ENV === 'production';
 }
 
+// A trailing dot names the same host (`auth.example.com.`), so it is dropped before any comparison.
 function bare(hostname: string) {
-  return hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+    .toLowerCase();
 }
 
 function privateHostsAllowed(env: EnvSource) {
@@ -69,20 +73,62 @@ function addressAllowed(address: string, hostAllowlisted: boolean) {
   );
 }
 
-function issuerHost(env: EnvSource) {
+function effectivePort(url: URL) {
+  return Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+}
+
+function issuerTarget(env: EnvSource): { host: string; port: number } | null {
   try {
-    return env.ISSUER ? new URL(env.ISSUER).hostname.toLowerCase() : null;
+    if (!env.ISSUER) return null;
+    const url = new URL(env.ISSUER);
+    return { host: bare(url.hostname), port: effectivePort(url) };
   } catch {
     return null;
   }
 }
+
+async function issuerAddresses(host: string): Promise<BlockList> {
+  const own = new BlockList();
+  let addresses: string[] = [host];
+  if (!isIP(unmapIPv4(host))) {
+    try {
+      addresses = (await lookup(host, { all: true, verbatim: true })).map((entry) => entry.address);
+    } catch {
+      addresses = [];
+    }
+  }
+  for (const address of addresses) {
+    const plain = unmapIPv4(address);
+    own.addAddress(plain, isIP(plain) === 4 ? 'ipv4' : 'ipv6');
+  }
+  return own;
+}
+
+/**
+ * Whether connecting to these addresses would reach the API itself, under another name than
+ * `ISSUER`'s. Only private and loopback addresses are compared: public ones are shared by
+ * unrelated sites behind the same edge network or load balancer, so a match there says nothing.
+ * Without a port, any port matches.
+ */
+async function reachesIssuer(addresses: string[], port: number | undefined, env: EnvSource) {
+  const issuer = issuerTarget(env);
+  if (!issuer || (port !== undefined && port !== issuer.port)) return false;
+
+  const internal = addresses.filter((address) => inList(nonPublic, address));
+  if (internal.length === 0) return false;
+
+  const own = await issuerAddresses(issuer.host);
+  return internal.some((address) => inList(own, address));
+}
+
+const POINTS_AT_THIS_SERVER = 'must not point at this server';
 
 /** Whether a host may be the target of a callout, before any DNS. */
 export function calloutHostProblem(hostname: string, env: EnvSource = process.env): string | null {
   const host = bare(hostname);
 
   if (!host) return 'has no host';
-  if (host === issuerHost(env)) return 'must not point at this server';
+  if (host === issuerTarget(env)?.host) return POINTS_AT_THIS_SERVER;
 
   if (isIP(unmapIPv4(host)) && !addressAllowed(host, hostMayBePrivate(host, env))) {
     return isProduction(env) &&
@@ -125,7 +171,7 @@ type LookupCallback = (
  * name cannot answer one way for a check and another for the connection. Every address a name
  * resolves to must be allowed, not just the first.
  */
-export function calloutLookup(env: EnvSource = process.env): LookupFunction {
+export function calloutLookup(env: EnvSource = process.env, port?: number): LookupFunction {
   const guarded = (
     hostname: string,
     options: { family?: number | string; all?: boolean },
@@ -139,13 +185,24 @@ export function calloutLookup(env: EnvSource = process.env): LookupFunction {
           : 0;
 
     lookup(hostname, { all: true, verbatim: true, family }).then(
-      (addresses) => {
+      async (addresses) => {
         const allowed = hostMayBePrivate(hostname, env);
         if (
           addresses.length === 0 ||
           addresses.some((entry) => !addressAllowed(entry.address, allowed))
         ) {
           callback(new CalloutError('refused', `${hostname} resolves to a refused address`), []);
+          return;
+        }
+
+        if (
+          await reachesIssuer(
+            addresses.map((entry) => entry.address),
+            port,
+            env,
+          )
+        ) {
+          callback(new CalloutError('refused', `Callout ${POINTS_AT_THIS_SERVER}`), []);
           return;
         }
 
@@ -160,6 +217,21 @@ export function calloutLookup(env: EnvSource = process.env): LookupFunction {
   };
 
   return guarded as unknown as LookupFunction;
+}
+
+/**
+ * The connect-time issuer check for a host given as an address, which never goes through
+ * `calloutLookup`.
+ */
+export async function assertCalloutAddress(
+  hostname: string,
+  port: number,
+  env: EnvSource = process.env,
+): Promise<void> {
+  const host = bare(hostname);
+  if (isIP(unmapIPv4(host)) && (await reachesIssuer([host], port, env))) {
+    throw new CalloutError('refused', `Callout ${POINTS_AT_THIS_SERVER}`);
+  }
 }
 
 /** Throws a `refused` CalloutError for a URL no callout may reach. */
@@ -190,17 +262,14 @@ const USER_AGENT = 'seamless-auth-api';
  * response, and the caller treats it as a failure, since following it would carry a signed body
  * to a host that was never checked.
  */
-export function calloutRequest(
+export async function calloutRequest(
   target: string,
   { method = 'POST', headers = {}, body, timeoutMs, maxResponseBytes }: CalloutRequest,
   env: EnvSource = process.env,
 ): Promise<CalloutResponse> {
-  let url: URL;
-  try {
-    url = assertCalloutDestination(target, env);
-  } catch (error) {
-    return Promise.reject(error);
-  }
+  const url = assertCalloutDestination(target, env);
+  const port = effectivePort(url);
+  await assertCalloutAddress(url.hostname, port, env);
 
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
   const outgoing: Record<string, string> = { 'user-agent': USER_AGENT, ...headers };
@@ -218,7 +287,9 @@ export function calloutRequest(
 
     const request = send(
       url,
-      { method, headers: outgoing, lookup: calloutLookup(env) },
+      // Node's global agent pools sockets by destination, not by the lookup that checked them,
+      // so a socket another policy opened could be reused without this request's checks.
+      { method, headers: outgoing, lookup: calloutLookup(env, port), agent: false },
       (response) => {
         const chunks: Buffer[] = [];
         let size = 0;
