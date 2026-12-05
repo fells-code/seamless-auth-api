@@ -47,6 +47,7 @@ export async function issueChallenge(params: {
   const now = params.now ?? new Date();
 
   await consumeOutstanding(params.userId, params.purpose, params.attemptId, now);
+  await collectSpentChallenges(params.userId, now);
 
   return WebAuthnChallenge.create({
     userId: params.userId,
@@ -137,4 +138,15 @@ async function consumeOutstanding(
       },
     },
   );
+}
+
+// A row is only read while it is live, so spent and expired ones are dropped as the user's next
+// challenge is issued. Without this every ceremony start left a row behind for good.
+async function collectSpentChallenges(userId: string, now: Date) {
+  await WebAuthnChallenge.destroy({
+    where: {
+      userId,
+      [Op.or]: [{ consumedAt: { [Op.ne]: null } }, { expiresAt: { [Op.lte]: now } }],
+    },
+  });
 }

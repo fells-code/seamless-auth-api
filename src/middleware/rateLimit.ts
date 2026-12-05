@@ -228,3 +228,41 @@ const sessionExchangeCachedLimiter = createFlowLimiter(
 export function sessionExchangeLimiter(req: Request, res: Response, next: NextFunction) {
   return sessionExchangeCachedLimiter(req, res, next);
 }
+
+// Per attempt only, with no cap across one account's attempts. A pre-auth token comes from an
+// address alone, so an account-wide cap is one a stranger can spend to lock the owner out of the
+// sign-in. A client polls a magic link every few seconds for as long as the link lives (fifteen
+// minutes); a passkey sign-in starts and finishes once, with retries for a cancelled prompt.
+const MAGIC_LINK_CHECKS_PER_WINDOW_PER_ATTEMPT = 300;
+const WEBAUTHN_LOGINS_PER_WINDOW_PER_ATTEMPT = 10;
+// What bounds a caller minting fresh attempts. A multiple of the configured OTP per-address
+// limit, so a deployment that raised that for a carrier NAT raises this with it.
+export const WEBAUTHN_ADDRESS_MULTIPLIER = 10;
+
+function getSubjectOrAddressKey(req: Request) {
+  return subjectKey(req) ?? `ip:${clientAddressKey(req)}`;
+}
+
+const magicLinkCheckCachedLimiter = createFlowLimiter(
+  () => MAGIC_LINK_CHECKS_PER_WINDOW_PER_ATTEMPT,
+  withAttempt(getSubjectOrAddressKey),
+);
+const webauthnLoginIpCachedLimiter = createFlowLimiter(
+  (limits) => limits.otp.perIp * WEBAUTHN_ADDRESS_MULTIPLIER,
+);
+const webauthnLoginIdentityCachedLimiter = createFlowLimiter(
+  () => WEBAUTHN_LOGINS_PER_WINDOW_PER_ATTEMPT,
+  withAttempt(getSubjectOrAddressKey),
+);
+
+export function magicLinkCheckLimiter(req: Request, res: Response, next: NextFunction) {
+  return magicLinkCheckCachedLimiter(req, res, next);
+}
+
+export function webauthnLoginIpLimiter(req: Request, res: Response, next: NextFunction) {
+  return webauthnLoginIpCachedLimiter(req, res, next);
+}
+
+export function webauthnLoginIdentityLimiter(req: Request, res: Response, next: NextFunction) {
+  return webauthnLoginIdentityCachedLimiter(req, res, next);
+}
