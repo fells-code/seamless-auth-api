@@ -762,6 +762,7 @@ it('creates session when magic link completed', async () => {
     roles: ['user'],
     save: vi.fn(),
     update: vi.fn(),
+    reload: vi.fn(),
   };
 
   (User.findOne as any).mockResolvedValue(user);
@@ -810,6 +811,7 @@ it('answers 503 when a fail-closed pre_token hook cannot be used, and creates no
       roles: ['user'],
       save: vi.fn(),
       update: vi.fn(),
+      reload: vi.fn(),
     };
     (User.findOne as any).mockResolvedValue(user);
     (MagicLinkToken.findOne as any).mockResolvedValue(
@@ -841,6 +843,7 @@ describe('magic link attempt binding and redemption', () => {
     roles: ['user'],
     save: vi.fn(),
     update: vi.fn(),
+    reload: vi.fn(),
   });
 
   it('stores the requesting attempt on the link', async () => {
@@ -896,7 +899,31 @@ describe('magic link attempt binding and redemption', () => {
         phoneVerifiedAttemptId: null,
       }),
     );
+    expect(user.reload).toHaveBeenCalledWith(expect.objectContaining({ lock: true }));
     expect(user.save).toHaveBeenCalled();
+  });
+
+  it('decides the claim from the locked row, not the copy loaded before it', async () => {
+    const user = {
+      ...completedUser(),
+      verified: false,
+      emailVerified: false,
+      phone: '+15550100',
+      phoneVerified: true,
+      phoneVerifiedAttemptId: 'attempt-other',
+    };
+    // Another request claimed the account between this poll's read and its lock.
+    user.reload.mockImplementationOnce(async () => {
+      Object.assign(user, { verified: true, emailVerified: true, phoneVerifiedAttemptId: null });
+    });
+    (User.findOne as any).mockResolvedValue(user);
+    mockConfirmedLink();
+
+    const res = await request(app).get('/magic-link/check');
+
+    expect(res.status).toBe(200);
+    expect(user).toEqual(expect.objectContaining({ phone: '+15550100', phoneVerified: true }));
+    expect(user.save).not.toHaveBeenCalled();
   });
 
   it('keeps a phone the same attempt verified', async () => {
@@ -1024,6 +1051,7 @@ describe('magic link full sign-in sequence (regression)', () => {
       roles: ['user'],
       save: vi.fn(),
       update: vi.fn(),
+      reload: vi.fn(),
     };
     (User.findOne as any).mockResolvedValue(user);
     // clearAllMocks (beforeEach) clears calls but not implementations, so reset the

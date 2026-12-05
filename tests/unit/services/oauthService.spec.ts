@@ -1171,14 +1171,37 @@ describe('oauthService', () => {
       }),
     ).resolves.toBe(imported);
 
-    expect(imported.update).toHaveBeenCalledWith(
-      expect.objectContaining({ verified: true, emailVerified: true }),
-    );
+    expect(imported.reload).toHaveBeenCalledWith(expect.objectContaining({ lock: true }));
+    expect(imported.save).toHaveBeenCalledTimes(1);
     // The factory's phone is verified, which on an unclaimed account means someone other
     // than the owner proved it.
-    expect(imported.update).toHaveBeenCalledWith(
-      expect.objectContaining({ phone: null, phoneVerified: false }),
-    );
+    expect(imported).toMatchObject({
+      verified: true,
+      emailVerified: true,
+      phone: null,
+      phoneVerified: false,
+      phoneVerifiedAttemptId: null,
+    });
+  });
+
+  it('leaves an account another request claimed first, deciding from the locked row', async () => {
+    const imported = buildUser({ email: 'ada@example.com', verified: false });
+    imported.reload.mockImplementationOnce(async () => {
+      Object.assign(imported, { verified: true });
+    });
+    (OAuthIdentity.findOne as any).mockResolvedValue(null);
+    (User.findOne as any).mockResolvedValue(imported);
+    (OAuthIdentity.findOrCreate as any).mockResolvedValue([]);
+
+    await resolveOAuthUser(provider, {
+      subject: 'provider-user',
+      email: 'ada@example.com',
+      emailVerified: true,
+      raw: {},
+    });
+
+    expect(imported.save).not.toHaveBeenCalled();
+    expect(imported).toMatchObject({ phone: '+14155552671', phoneVerified: true });
   });
 
   it('keeps an unverified phone, such as an imported one, when the account is claimed', async () => {
@@ -1199,9 +1222,13 @@ describe('oauthService', () => {
       raw: {},
     });
 
-    const [values] = (imported.update as any).mock.calls[0];
-    expect(values).not.toHaveProperty('phone');
-    expect(values).toMatchObject({ verified: true, phoneVerificationToken: null });
+    expect(imported.save).toHaveBeenCalledTimes(1);
+    expect(imported).toMatchObject({
+      verified: true,
+      phone: '+14155552671',
+      phoneVerified: false,
+      phoneVerifiedAttemptId: null,
+    });
   });
 
   it('does not create a new user when signup is disabled', async () => {

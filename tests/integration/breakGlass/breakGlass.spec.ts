@@ -36,6 +36,7 @@ import {
 import { AuthFailure } from '../../../src/models/authFailures.js';
 import { Credential } from '../../../src/models/credentials.js';
 import { RecoveryCode } from '../../../src/models/recoveryCodes.js';
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { Session } from '../../../src/models/sessions.js';
 import { TotpCredential } from '../../../src/models/totpCredentials.js';
 import { User } from '../../../src/models/users.js';
@@ -60,8 +61,6 @@ function account(overrides: Record<string, unknown>) {
   return buildUser({
     verified: true,
     revoked: false,
-    emailVerificationToken: 'hashed',
-    emailVerificationTokenExpiry: new Date(Date.now() + 100_000),
     ...overrides,
   });
 }
@@ -462,6 +461,7 @@ describe('factors that prove only an address', () => {
   it('still signs an ordinary user in with email OTP under the same policy', async () => {
     currentUser = ordinary();
     (verifyEmailOTP as any).mockResolvedValue({ user: currentUser, verified: true });
+    (OneTimeCode.count as any).mockResolvedValue(1);
 
     const res = await request(app)
       .post('/otp/verify-login-email-otp')
@@ -474,6 +474,7 @@ describe('factors that prove only an address', () => {
   it('signs a listed account without an admin role in with email OTP like anyone else', async () => {
     currentUser = listedNonAdmin();
     (verifyEmailOTP as any).mockResolvedValue({ user: currentUser, verified: true });
+    (OneTimeCode.count as any).mockResolvedValue(1);
 
     const res = await request(app)
       .post('/otp/verify-login-email-otp')

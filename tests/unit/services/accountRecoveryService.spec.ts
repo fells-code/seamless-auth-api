@@ -102,6 +102,38 @@ describe('startRecovery', () => {
     expect(rows.map((row) => row.state)).toEqual(['void', 'awaiting_code']);
   });
 
+  it('issues a resume code on a row of its own, leaving the open request untouched', async () => {
+    await open('attempt-1', 'email');
+    const before = { ...rows[0] };
+    (AccountRecoveryRequest.update as any).mockClear();
+
+    const code = (await startRecovery('user-1', 'email', 'attempt-2'))!;
+
+    expect(rows).toHaveLength(2);
+    expect({ ...rows[0] }).toEqual(before);
+    expect(rows[1]).toMatchObject({
+      state: 'awaiting_code',
+      channel: 'email',
+      resumesRequestId: rows[0].id,
+      codeAttemptId: 'attempt-2',
+    });
+    expect(rows[1].codeHash).toMatch(/^sha256:/);
+    expect(rows[1].codeHash).not.toContain(code);
+    // The only update is the void of this attempt's own earlier codes, which never matches
+    // a pending request.
+    expect(AccountRecoveryRequest.update).toHaveBeenCalledTimes(1);
+    expect(AccountRecoveryRequest.update).toHaveBeenCalledWith(expect.anything(), {
+      where: { userId: 'user-1', codeAttemptId: 'attempt-2', state: 'awaiting_code' },
+    });
+  });
+
+  it('keeps the owner able to finish its own code while a stranger starts a resume', async () => {
+    const code = (await startRecovery('user-1', 'email', 'attempt-1'))!;
+    await startRecovery('user-1', 'email', 'attempt-2');
+
+    expect((await verifyRecovery('user-1', 'attempt-1', code, HOUR)).outcome).toBe('opened');
+  });
+
   it('does not cancel an open request, since anyone who knows the address can start one', async () => {
     await open('attempt-1', 'email');
     await startRecovery('user-1', 'phone', 'attempt-2');
@@ -263,8 +295,43 @@ describe('verifyRecovery', () => {
     const result = await verifyRecovery('user-1', 'attempt-2', code, HOUR * 48);
 
     expect(result.outcome).toBe('resumed');
-    expect(rows).toHaveLength(1);
+    expect(result.outcome === 'resumed' && result.request).toBe(rows[0]);
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ state: 'pending', attemptId: 'attempt-2', completesAt });
+    expect(rows[1]).toMatchObject({ state: 'void', resumesRequestId: rows[0].id, codeHash: null });
+    expect(AccountRecoveryRequest.update).toHaveBeenCalledWith(
+      { attemptId: 'attempt-2' },
+      { where: { id: rows[0].id, userId: 'user-1', state: 'pending' } },
+    );
+  });
+
+  it('refuses a resume code once the request it resumes is no longer pending', async () => {
+    const { request } = await open('attempt-1', 'email');
+    const code = (await startRecovery('user-1', 'email', 'attempt-2'))!;
+    // The owner cancels between the resume code being sent and it being used.
+    rows[0].state = 'cancelled';
+
+    expect(await verifyRecovery('user-1', 'attempt-2', code, HOUR)).toEqual({
+      outcome: 'invalid',
+    });
+    expect(rows[0]).toMatchObject({ state: 'cancelled', attemptId: 'attempt-1' });
+    expect(rows[1]).toMatchObject({ state: 'void', resumesRequestId: request.id, codeHash: null });
+    expect(AccountRecoveryRequest.findByPk).not.toHaveBeenCalled();
+  });
+
+  it('refuses a resume code whose request is gone by the time it is read back', async () => {
+    await open('attempt-1', 'email');
+    const code = (await startRecovery('user-1', 'email', 'attempt-2'))!;
+    (AccountRecoveryRequest.findByPk as any).mockResolvedValueOnce(null);
+
+    expect((await verifyRecovery('user-1', 'attempt-2', code, HOUR)).outcome).toBe('invalid');
+  });
+
+  it('resumes only through a code issued for the resume, not the open request itself', async () => {
+    await open('attempt-1', 'email');
+    // A pending request holds no code, so the opening attempt has nothing left to verify.
+    expect((await verifyRecovery('user-1', 'attempt-1', 'AAAAAA', HOUR)).outcome).toBe('invalid');
+    expect(rows[0]).toMatchObject({ state: 'pending', attemptId: 'attempt-1' });
   });
 
   it('leaves an open request intact when a resume code is guessed wrong too often', async () => {
@@ -276,6 +343,7 @@ describe('verifyRecovery', () => {
     }
 
     expect(rows[0]).toMatchObject({ state: 'pending', attemptId: 'attempt-1', codeHash: null });
+    expect(rows[1]).toMatchObject({ state: 'void', resumesRequestId: rows[0].id });
   });
 });
 

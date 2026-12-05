@@ -133,6 +133,7 @@ vi.mock('../../src/models/recoveryCodes.js', () => ({
 vi.mock('../../src/models/accountRecoveryRequests.js', () => ({
   AccountRecoveryRequest: {
     create: vi.fn(),
+    findByPk: vi.fn(async () => null),
     findOne: vi.fn(async () => null),
     findAll: vi.fn(async () => []),
     update: vi.fn(async () => [0]),
@@ -258,6 +259,16 @@ vi.mock('../../src/models/rolePermissions.js', () => ({
   },
 }));
 
+vi.mock('../../src/models/oneTimeCodes.js', () => ({
+  OneTimeCode: {
+    create: vi.fn(),
+    update: vi.fn(async () => [1]),
+    count: vi.fn(async () => 0),
+    // Defaults to claiming one code, the uncontended outcome of a matching verification.
+    destroy: vi.fn(async () => 1),
+  },
+}));
+
 vi.mock('../../src/models/sessions.js', () => ({
   Session: {
     create: vi.fn(),
@@ -327,13 +338,6 @@ vi.mock('../../src/middleware/attachAuthMiddleware.js', async (importOriginal) =
         email: 'test@example.com',
         phone: '+14155552671',
         roles: ['user'],
-
-        // required for verification flows
-        emailVerificationToken: '123456',
-        emailVerificationTokenExpiry: new Date(Date.now() + 100000),
-
-        phoneVerificationToken: '123456',
-        phoneVerificationTokenExpiry: new Date(Date.now() + 100000),
 
         verified: true,
         emailVerified: true,

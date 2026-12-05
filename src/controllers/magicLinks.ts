@@ -17,7 +17,7 @@ import {
   MagicLinkConfirmBodySchema,
   MagicLinkRequestQuerySchema,
 } from '../schemas/magiclink.requests.js';
-import { claimUnverifiedAccount } from '../services/accountClaim.js';
+import { claimUnverifiedAccount, withLockedUser } from '../services/accountClaim.js';
 import { AuthEventService } from '../services/authEventService.js';
 import { rejectWeakFactorForBreakGlass } from '../services/breakGlassService.js';
 import { passkeyEnrollmentPrompt } from '../services/enrollmentService.js';
@@ -469,9 +469,7 @@ export async function pollMagicLinkConfirmation(req: Request, res: Response) {
       req,
     });
 
-    claimUnverifiedAccount(user, authReq.attemptId);
-
-    await user.save();
+    await withLockedUser(user, (locked) => claimUnverifiedAccount(locked, authReq.attemptId));
 
     // A different route completed the sign-in, so any half-finished WebAuthn
     // ceremony for this user should not still be redeemable.

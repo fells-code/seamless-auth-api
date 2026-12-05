@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { getSequelize, initializeModels } from '../../src/models/index.js';
+import { OneTimeCode } from '../../src/models/oneTimeCodes.js';
 import { TotpCredential } from '../../src/models/totpCredentials.js';
 import { User } from '../../src/models/users.js';
 import {
@@ -9,7 +10,12 @@ import {
   verifyEnabledTotp,
   verifyTotpEnrollment,
 } from '../../src/services/totpService.js';
-import { hashOtpToken, verifyEmailOTP, verifyPhoneOTP } from '../../src/utils/otp.js';
+import {
+  generateEmailOTP,
+  generatePhoneOTP,
+  verifyEmailOTP,
+  verifyPhoneOTP,
+} from '../../src/utils/otp.js';
 import { generateTotpCode } from '../../src/utils/totp.js';
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
@@ -40,37 +46,34 @@ afterAll(async () => {
 
 describe('one-time credentials under concurrent submission', () => {
   it('accepts one valid email OTP exactly once', async () => {
-    const id = await createUser({
-      emailVerificationToken: hashOtpToken('ABCDEF'),
-      emailVerificationTokenExpiry: Date.now() + 60_000,
-    });
+    const id = await createUser();
+    const scope = { attemptId: randomUUID() };
+    const code = await generateEmailOTP((await User.findByPk(id))!, scope, { sendMessage: false });
 
     const winners = await contend(
       async () => (await User.findByPk(id))!,
-      async (user) => (await verifyEmailOTP(user, 'abcdef')).verified,
+      async (user) => (await verifyEmailOTP(user, code.toLowerCase(), scope)).verified,
     );
 
     expect(winners).toBe(1);
+    await expect(OneTimeCode.count({ where: { userId: id } })).resolves.toBe(0);
     const stored = await User.findByPk(id);
-    expect(stored?.emailVerificationToken).toBeNull();
     expect(stored?.emailVerified).toBe(true);
   });
 
   it('accepts one valid phone OTP exactly once', async () => {
-    const id = await createUser({
-      phone: '+14155552671',
-      phoneVerificationToken: hashOtpToken('123456'),
-      phoneVerificationTokenExpiry: Date.now() + 60_000,
-    });
+    const id = await createUser({ phone: '+14155552671' });
+    const scope = { attemptId: randomUUID() };
+    const code = await generatePhoneOTP((await User.findByPk(id))!, scope, { sendMessage: false });
 
     const winners = await contend(
       async () => (await User.findByPk(id))!,
-      async (user) => (await verifyPhoneOTP(user, '123456')).verified,
+      async (user) => (await verifyPhoneOTP(user, String(code), scope)).verified,
     );
 
     expect(winners).toBe(1);
+    await expect(OneTimeCode.count({ where: { userId: id } })).resolves.toBe(0);
     const stored = await User.findByPk(id);
-    expect(stored?.phoneVerificationToken).toBeNull();
     expect(stored?.phoneVerified).toBe(true);
   });
 

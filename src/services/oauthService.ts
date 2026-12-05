@@ -22,6 +22,7 @@ import { UserExternalId } from '../models/userExternalIds.js';
 import { User } from '../models/users.js';
 import type { OAuthProviderConfig } from '../schemas/systemConfig.schema.js';
 import getLogger from '../utils/logger.js';
+import { withLockedUser } from './accountClaim.js';
 import { normalizeLoginPolicy } from './loginPolicyService.js';
 import { discoverOAuthEndpoints } from './oauthDiscovery.js';
 import { claimOAuthStateUse } from './oidcPayloadStore.js';
@@ -792,17 +793,17 @@ function parseOAuthProfile(
  * phone (an imported one) is kept.
  */
 async function claimUnverifiedAccount(user: User, emailVerified: boolean) {
-  if (user.verified) return;
+  await withLockedUser(user, (locked) => {
+    if (locked.verified) return false;
 
-  await user.update({
-    verified: true,
-    ...(emailVerified ? { emailVerified: true } : {}),
-    emailVerificationToken: null,
-    emailVerificationTokenExpiry: null,
-    phoneVerificationToken: null,
-    phoneVerificationTokenExpiry: null,
-    phoneVerifiedAttemptId: null,
-    ...(user.phoneVerified ? { phone: null, phoneVerified: false } : {}),
+    locked.verified = true;
+    if (emailVerified) locked.emailVerified = true;
+    locked.phoneVerifiedAttemptId = null;
+    if (locked.phoneVerified) {
+      locked.phone = null;
+      locked.phoneVerified = false;
+    }
+    return true;
   });
 }
 
