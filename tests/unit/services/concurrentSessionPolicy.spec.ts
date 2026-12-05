@@ -12,6 +12,12 @@ import { revokeOrphanedChildSessions } from '../../../src/services/sessionServic
 
 const NOW = new Date('2026-08-30T12:00:00.000Z');
 
+let started = 0;
+
+function head(id: string, chainStartedAt = new Date(NOW.getTime() - 60_000 + started++)) {
+  return { id, chainStartedAt, createdAt: chainStartedAt };
+}
+
 function req() {
   return { ip: '127.0.0.1', headers: {}, get: () => undefined } as never;
 }
@@ -54,7 +60,7 @@ describe('when no limit is configured', () => {
 
 describe('when the user is below the limit', () => {
   it('leaves existing sessions alone', async () => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-1' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-1')]);
 
     const evicted = await enforceConcurrentSessionLimit({
       userId: 'user-1',
@@ -71,7 +77,7 @@ describe('when the user is below the limit', () => {
 
 describe('when the user is at the limit', () => {
   it('revokes the oldest head, conditionally, to make room for the new session', async () => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-oldest' }, { id: 's-newer' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-oldest'), head('s-newer')]);
 
     const evicted = await enforceConcurrentSessionLimit({
       userId: 'user-1',
@@ -86,13 +92,15 @@ describe('when the user is at the limit', () => {
       { revokedAt: NOW, revokedReason: EVICTION_REASON },
       { where: { id: 's-oldest', revokedAt: null, replacedBySessionId: null } },
     );
-    expect(revokeOrphanedChildSessions).toHaveBeenCalledWith({ id: 's-oldest' });
+    expect(revokeOrphanedChildSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 's-oldest' }),
+    );
   });
 
   // A refresh writes a new row, so ordering by the row let a session that refreshes
   // often stay newest forever.
   it('asks for active sessions by when their sign-in started', async () => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-1' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-1')]);
 
     await enforceConcurrentSessionLimit({ userId: 'user-1', limit: 1, req: req(), now: NOW });
 
@@ -112,7 +120,7 @@ describe('when the user is at the limit', () => {
   });
 
   it('records an auth event naming the session it ended', async () => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-oldest' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-oldest')]);
 
     await enforceConcurrentSessionLimit({ userId: 'user-1', limit: 1, req: req(), now: NOW });
 
@@ -128,7 +136,7 @@ describe('when the user is at the limit', () => {
 
 describe('when a refresh rotates the oldest while it is evicted', () => {
   it('follows the chain to the replacement and evicts that', async () => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-old' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-old')]);
     (Session.update as any).mockResolvedValueOnce([0]).mockResolvedValueOnce([1]);
     (Session.findByPk as any).mockImplementation(async (id: string) =>
       id === 's-old'
@@ -154,7 +162,7 @@ describe('when a refresh rotates the oldest while it is evicted', () => {
     ['revoked meanwhile', { id: 's-old', revokedAt: NOW, replacedBySessionId: 's-new' }],
     ['gone', null],
   ])('counts nothing when the chain was %s', async (_label, row) => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-old' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-old')]);
     (Session.update as any).mockResolvedValue([0]);
     (Session.findByPk as any).mockResolvedValue(row);
 
@@ -170,11 +178,62 @@ describe('when a refresh rotates the oldest while it is evicted', () => {
   });
 });
 
+describe('when a refresh has inserted a replacement it has not claimed yet', () => {
+  // Both heads carry the chain's start. Counted as two, they cost an unrelated session its slot.
+  it('counts the sign-in once and evicts both of its heads when it is the oldest', async () => {
+    const chainStart = new Date(NOW.getTime() - 120_000);
+    (Session.findAll as any).mockResolvedValue([
+      head('s-a', chainStart),
+      head('s-a-next', chainStart),
+      head('s-b'),
+    ]);
+
+    const evicted = await enforceConcurrentSessionLimit({
+      userId: 'user-1',
+      limit: 2,
+      req: req(),
+      now: NOW,
+    });
+
+    expect(evicted).toBe(2);
+    expect(evictedIds()).toEqual(['s-a', 's-a-next']);
+  });
+
+  it('falls back to the row creation time for a chain with no recorded start', async () => {
+    (Session.findAll as any).mockResolvedValue([
+      { id: 's-legacy', chainStartedAt: null, createdAt: new Date(NOW.getTime() - 300_000) },
+      head('s-b'),
+    ]);
+
+    await enforceConcurrentSessionLimit({ userId: 'user-1', limit: 2, req: req(), now: NOW });
+
+    expect(evictedIds()).toEqual(['s-legacy']);
+  });
+
+  it('leaves the user alone when the sign-ins fit', async () => {
+    const chainStart = new Date(NOW.getTime() - 120_000);
+    (Session.findAll as any).mockResolvedValue([
+      head('s-b', new Date(NOW.getTime() - 180_000)),
+      head('s-a', chainStart),
+      head('s-a-next', chainStart),
+    ]);
+
+    const evicted = await enforceConcurrentSessionLimit({
+      userId: 'user-1',
+      limit: 3,
+      req: req(),
+      now: NOW,
+    });
+
+    expect(evicted).toBe(0);
+  });
+});
+
 describe('when the user is over the limit', () => {
   // Lowering the limit leaves users above it. They should converge on the next
   // sign-in rather than shedding one session per login forever.
   it('evicts everything above the limit in one pass', async () => {
-    (Session.findAll as any).mockResolvedValue(['s-1', 's-2', 's-3', 's-4'].map((id) => ({ id })));
+    (Session.findAll as any).mockResolvedValue(['s-1', 's-2', 's-3', 's-4'].map((id) => head(id)));
 
     const evicted = await enforceConcurrentSessionLimit({
       userId: 'user-1',
@@ -233,7 +292,7 @@ describe('withConcurrentSessionSlot', () => {
   });
 
   it('locks the user, evicts in a savepoint and creates in the same transaction', async () => {
-    (Session.findAll as any).mockResolvedValue([{ id: 's-oldest' }]);
+    (Session.findAll as any).mockResolvedValue([head('s-oldest')]);
     const create = vi.fn(async () => 'created');
 
     const created = await withConcurrentSessionSlot(

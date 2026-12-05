@@ -99,3 +99,20 @@ describe('the concurrent session limit', () => {
     expect(heads[0].id).not.toBe(replacement.id);
   });
 });
+
+describe('a refresh caught between inserting and claiming', () => {
+  it('counts as one sign-in, so no other session is evicted for it', async () => {
+    const userId = await createUser();
+    const other = await Session.create(sessionAttributes(userId, new Date(Date.now() - 120_000)));
+    const started = new Date(Date.now() - 60_000);
+    await Session.create(sessionAttributes(userId, started));
+    // The replacement a refresh has inserted and not yet linked.
+    await Session.create(sessionAttributes(userId, started));
+
+    const evicted = await enforceConcurrentSessionLimit({ userId, limit: 3, req });
+
+    expect(evicted).toBe(0);
+    await other.reload();
+    expect(other.revokedAt).toBeNull();
+  });
+});

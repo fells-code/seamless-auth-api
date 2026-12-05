@@ -99,17 +99,27 @@ async function evictSurplus(
     ...inTransaction(transaction),
   });
 
-  // The incoming session is not stored yet, so the limit is compared against
-  // what is already there plus the one about to be added.
-  const surplus = active.length + 1 - limit;
-  const evicted: Session[] = [];
-
-  for (const session of active.slice(0, Math.max(surplus, 0))) {
-    const revoked = await evictChain(session, now, transaction);
-    if (revoked) evicted.push(revoked);
+  // A refresh inserts its replacement before it claims the row it replaces, so for a moment
+  // one sign-in has two heads. Both carry the chain's start, so heads are counted by it.
+  const signIns = new Map<number, Session[]>();
+  for (const session of active) {
+    const startedAt = new Date(session.chainStartedAt ?? session.createdAt).getTime();
+    signIns.set(startedAt, [...(signIns.get(startedAt) ?? []), session]);
   }
 
-  return { evicted, activeBefore: active.length };
+  // The incoming session is not stored yet, so the limit is compared against
+  // what is already there plus the one about to be added.
+  const surplus = signIns.size + 1 - limit;
+  const evicted: Session[] = [];
+
+  for (const heads of [...signIns.values()].slice(0, Math.max(surplus, 0))) {
+    for (const head of heads) {
+      const revoked = await evictChain(head, now, transaction);
+      if (revoked) evicted.push(revoked);
+    }
+  }
+
+  return { evicted, activeBefore: signIns.size };
 }
 
 // After the evictions are committed, so the cascade reads them as ended.
