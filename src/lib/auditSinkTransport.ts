@@ -106,6 +106,12 @@ function destinationProblem(
     return misconfigured('tlsClientCertEnv and tlsClientKeyEnv must be set together');
   }
 
+  // TLS material never goes on the wire as a value, but a pinned name stays with its hosts here too.
+  for (const envName of [settings.tlsCaEnv, settings.tlsClientCertEnv, settings.tlsClientKeyEnv]) {
+    const pinProblem = envName ? secretHostProblem(envName, settings.host, env) : null;
+    if (pinProblem) return misconfigured(pinProblem);
+  }
+
   const problem = calloutHostProblem(settings.host, env);
   return problem ? { problem: `host ${problem}`, failure: 'refused' } : null;
 }

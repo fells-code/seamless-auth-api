@@ -17,7 +17,7 @@ describe('secretHostProblem', () => {
     expect(secretHostProblem('GOOGLE_CLIENT_SECRET', 'idp.example.com', {})).toBeNull();
     expect(
       secretHostProblem('GOOGLE_CLIENT_SECRET', 'idp.example.com', {
-        GOOGLE_CLIENT_SECRET_HOSTS: ' , ',
+        GOOGLE_CLIENT_SECRET_HOSTS: '  ',
       }),
     ).toBeNull();
   });
@@ -34,6 +34,14 @@ describe('secretHostProblem', () => {
     const env = { IDP_CLIENT_SECRET_HOSTS: '[2001:db8::1]' };
     expect(secretHostProblem('IDP_CLIENT_SECRET', '2001:db8::1', env)).toBeNull();
     expect(secretHostProblem('IDP_CLIENT_SECRET', '[2001:db8::1]', env)).toBeNull();
+  });
+
+  it('pins a secret to nothing when its pin lists no host', () => {
+    expect(
+      secretHostProblem('GOOGLE_CLIENT_SECRET', 'idp.example.com', {
+        GOOGLE_CLIENT_SECRET_HOSTS: ' , ',
+      }),
+    ).toContain('GOOGLE_CLIENT_SECRET_HOSTS');
   });
 
   it('refuses a host the secret is not pinned to', () => {

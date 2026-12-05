@@ -343,6 +343,20 @@ const RFC5424 =
   /^<(\d{1,3})>1 (\S+) (\S+) (\S+) - (\S+) (\[[^ ]+(?: [a-z]+="(?:[^"\\\]]|\\["\\\]])*")*\]) (.*)$/s;
 
 describe('syslog', () => {
+  it('refuses TLS material pinned to another host', () => {
+    const settings = syslog(6514, {
+      host: 'collector.example.com',
+      transport: 'tls',
+      tlsCaEnv: 'CA_AUDIT_SINK_SECRET',
+    });
+    expect(
+      sinkDestinationProblem(settings, { CA_AUDIT_SINK_SECRET_HOSTS: 'other.example.com' }),
+    ).toBe('CA_AUDIT_SINK_SECRET may only be sent to the hosts in CA_AUDIT_SINK_SECRET_HOSTS');
+    expect(
+      sinkDestinationProblem(settings, { CA_AUDIT_SINK_SECRET_HOSTS: 'collector.example.com' }),
+    ).toBeNull();
+  });
+
   let tcp: TcpServer;
   let streams: Promise<Buffer>[];
 

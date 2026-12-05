@@ -179,9 +179,9 @@ secret is sent to: an OAuth provider's `tokenUrl` receives the `clientSecretEnv`
 audit sink's endpoint receives every `headersFromEnv` value. Pin each such secret to the hosts it
 belongs to, so that an administrator account cannot send it anywhere else.
 
-| Variable       | Required | Default | Notes                                                                                                                                                                                                                                                                                        |
-| -------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<NAME>_HOSTS` | No       | -       | Comma-separated hosts the secret in `<NAME>` may be sent to, compared without case or a trailing dot. Recommended in production for every `*_CLIENT_SECRET` and every `*_AUDIT_SINK_SECRET` used as an OTLP header. A provider or sink that would send a pinned secret elsewhere is refused. |
+| Variable       | Required | Default | Notes                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<NAME>_HOSTS` | No       | -       | Comma-separated hosts the secret in `<NAME>` may be sent to, compared without case or a trailing dot. Recommended in production for every `*_CLIENT_SECRET` and every `*_AUDIT_SINK_SECRET` used as an OTLP header. List bare host names, without a scheme or port; any port on a listed host is allowed. A pin that is set but lists no host allows none. A provider or sink that would send a pinned secret elsewhere is refused. |
 
 ```bash
 GOOGLE_CLIENT_SECRET_HOSTS=oauth2.googleapis.com
@@ -189,10 +189,11 @@ DD_AUDIT_SINK_SECRET_HOSTS=http-intake.logs.datadoghq.com
 ```
 
 The pin is checked when a provider or sink is written, and again before each token exchange or
-send, including against a token endpoint found by discovery. An unpinned secret is still sent, and
-production logs a warning naming its variable the first time it is used. Syslog TLS settings are
-not pinned: the CA and client certificate are not secret, and the client key never leaves the
-server.
+send. A provider configured with only an `issuer` has no token endpoint to check until discovery
+finds one, so it is refused when it is resolved for sign-in. An unpinned secret is still sent, and
+production logs a warning naming its variable the first time it is used. Syslog TLS material
+(`tlsCaEnv`, `tlsClientCertEnv`, `tlsClientKeyEnv`) never goes on the wire as a value, but a name
+with a pin is still refused for a syslog host outside it.
 
 ### Database
 

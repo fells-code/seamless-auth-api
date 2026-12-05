@@ -28,9 +28,12 @@ function normalise(host: string) {
     .toLowerCase();
 }
 
+// A pin that is set but lists no host, such as " , ", pins the secret to nothing rather than
+// leaving it unpinned, so an operator's typo does not open it to every host.
 function pinnedHosts(secretEnv: string, env: EnvSource): Set<string> | null {
-  const hosts = (env[secretHostsEnv(secretEnv)] ?? '').split(',').map(normalise).filter(Boolean);
-  return hosts.length ? new Set(hosts) : null;
+  const value = env[secretHostsEnv(secretEnv)] ?? '';
+  if (!value.trim()) return null;
+  return new Set(value.split(',').map(normalise).filter(Boolean));
 }
 
 /** Why `secretEnv` may not be sent to `host`, or null when it may. */
