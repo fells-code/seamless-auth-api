@@ -57,6 +57,53 @@ describe('account recovery against Postgres', () => {
     expect(await AccountRecoveryRequest.count({ where: { userId } })).toBe(0);
   });
 
+  it('resumes through a row of its own, leaving the open request as it was', async () => {
+    const owner = randomUUID();
+    await getSequelize().query(
+      `INSERT INTO users (id, email, roles, created_at, updated_at)
+       VALUES (:id, :email, '{user}', now(), now())`,
+      { replacements: { id: owner, email: `recovery-${owner}@example.com` } },
+    );
+    const opened = await verifyRecovery(
+      owner,
+      'attempt-r1',
+      (await startRecovery(owner, 'email', 'attempt-r1'))!,
+      3600,
+    );
+    if (opened.outcome !== 'opened') throw new Error('not opened');
+    const before = (await AccountRecoveryRequest.findByPk(opened.request.id))!.toJSON();
+
+    const resumeCode = (await startRecovery(owner, 'email', 'attempt-r2'))!;
+
+    expect((await AccountRecoveryRequest.findByPk(opened.request.id))!.toJSON()).toEqual(before);
+    const resumeRow = await AccountRecoveryRequest.findOne({
+      where: { userId: owner, codeAttemptId: 'attempt-r2' },
+    });
+    expect(resumeRow).toMatchObject({
+      state: 'awaiting_code',
+      resumesRequestId: opened.request.id,
+    });
+
+    const resumed = await verifyRecovery(owner, 'attempt-r2', resumeCode, 3600);
+    expect(resumed.outcome).toBe('resumed');
+    if (resumed.outcome !== 'resumed') throw new Error('not resumed');
+    expect(resumed.request.id).toBe(opened.request.id);
+    expect(resumed.request).toMatchObject({ state: 'pending', attemptId: 'attempt-r2' });
+    expect(+resumed.request.completesAt!).toBe(+before.completesAt!);
+    await expect(AccountRecoveryRequest.findByPk(resumeRow!.id)).resolves.toMatchObject({
+      state: 'void',
+      codeHash: null,
+    });
+
+    const late = (await startRecovery(owner, 'email', 'attempt-r3'))!;
+    await cancelRecoveryForUser(owner, opened.request.id);
+    expect((await verifyRecovery(owner, 'attempt-r3', late, 3600)).outcome).toBe('invalid');
+    await expect(AccountRecoveryRequest.findByPk(opened.request.id)).resolves.toMatchObject({
+      state: 'cancelled',
+      attemptId: 'attempt-r2',
+    });
+  });
+
   it('supersedes other open requests only when told to, and voids an unannounced one', async () => {
     const owner = randomUUID();
     await getSequelize().query(

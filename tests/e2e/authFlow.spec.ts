@@ -18,6 +18,7 @@ vi.mock('../../../src/services/authEventService.js', () => ({
 }));
 
 import { User } from '../../src/models/users.js';
+import { OneTimeCode } from '../../src/models/oneTimeCodes.js';
 import { Session } from '../../src/models/sessions.js';
 
 import { signEphemeralToken, signAccessToken, generateRefreshToken } from '../../src/lib/token.js';
@@ -75,7 +76,13 @@ describe('E2E Auth Flow', () => {
       .set('Authorization', 'Bearer ephemeral-token');
 
     expect(otpRes.status).toBe(200);
-    expect(generateEmailOTP).toHaveBeenCalled();
+    expect(generateEmailOTP).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ attemptId: 'attempt-1' }),
+      expect.anything(),
+    );
+    // The code the send stored is waiting on this attempt.
+    (OneTimeCode.count as any).mockResolvedValue(1);
 
     (verifyEmailOTP as any).mockResolvedValue({
       user: buildUser({

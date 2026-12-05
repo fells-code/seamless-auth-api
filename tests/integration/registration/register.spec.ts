@@ -15,7 +15,8 @@ vi.mock('../../../src/models/users.js', () => ({
   },
 }));
 
-vi.mock('../../../src/utils/otp.js', () => ({
+vi.mock('../../../src/utils/otp.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/utils/otp.js')>()),
   generateEmailOTP: vi.fn(),
   generatePhoneOTP: vi.fn(),
   verifyPhoneOTP: vi.fn(),
@@ -48,6 +49,7 @@ import {
   registerPhone,
   verifyRegisteredPhone,
 } from '../../../src/controllers/registration.js';
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { Session } from '../../../src/models/sessions.js';
 import { buildFreshStepUpSession } from '../../factories/sessionFactory.js';
 
@@ -104,7 +106,9 @@ describe('POST /registration/register', () => {
 
     expect(User.create).toHaveBeenCalled();
     expect(signEphemeralToken).toHaveBeenCalledWith(user.id, expect.any(String));
-    expect(generateEmailOTP).toHaveBeenCalledWith(user, { sendMessage: true });
+    // The code belongs to the attempt the ephemeral token carries.
+    const [, attemptId] = (signEphemeralToken as any).mock.calls[0];
+    expect(generateEmailOTP).toHaveBeenCalledWith(user, { attemptId }, { sendMessage: true });
     expect(generatePhoneOTP).not.toHaveBeenCalled();
   });
 
@@ -119,7 +123,9 @@ describe('POST /registration/register', () => {
 
     expect(User.create).not.toHaveBeenCalled();
     expect(signEphemeralToken).toHaveBeenCalledWith(user.id, expect.any(String));
-    expect(generateEmailOTP).toHaveBeenCalledWith(user, { sendMessage: true });
+    // The code belongs to the attempt the ephemeral token carries.
+    const [, attemptId] = (signEphemeralToken as any).mock.calls[0];
+    expect(generateEmailOTP).toHaveBeenCalledWith(user, { attemptId }, { sendMessage: true });
     expect(generatePhoneOTP).not.toHaveBeenCalled();
   });
 
@@ -194,7 +200,9 @@ describe('POST /registration/register', () => {
     expect(res.status).toBe(200);
     expect(res.body.sub).toBe(user.id);
     expect(signEphemeralToken).toHaveBeenCalledWith(user.id, expect.any(String));
-    expect(generateEmailOTP).toHaveBeenCalledWith(user, { sendMessage: true });
+    // The code belongs to the attempt the ephemeral token carries.
+    const [, attemptId] = (signEphemeralToken as any).mock.calls[0];
+    expect(generateEmailOTP).toHaveBeenCalledWith(user, { attemptId }, { sendMessage: true });
     expect(AuthEventService.log).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'registration_failed' }),
     );
@@ -240,7 +248,9 @@ describe('POST /registration/register', () => {
       to: user.email,
       token: 'EMAILME',
     });
-    expect(generateEmailOTP).toHaveBeenCalledWith(user, { sendMessage: false });
+    // The code belongs to the attempt the ephemeral token carries.
+    const [, attemptId] = (signEphemeralToken as any).mock.calls[0];
+    expect(generateEmailOTP).toHaveBeenCalledWith(user, { attemptId }, { sendMessage: false });
   });
 
   it('treats null phone as omitted', async () => {
@@ -306,7 +316,11 @@ describe('POST /registration/register', () => {
     expect(User.create).not.toHaveBeenCalled();
     // Continues as the email's owner, and the other account's phone is left alone.
     expect(emailOwner.update).not.toHaveBeenCalled();
-    expect(generateEmailOTP).toHaveBeenCalledWith(emailOwner, expect.anything());
+    expect(generateEmailOTP).toHaveBeenCalledWith(
+      emailOwner,
+      { attemptId: expect.any(String) },
+      expect.anything(),
+    );
   });
 
   it('fails without email', async () => {
@@ -489,7 +503,11 @@ describe('POST /registration/phone', () => {
       to: '+14155550000',
       token: 123456,
     });
-    expect(generatePhoneOTP).toHaveBeenCalled();
+    expect(generatePhoneOTP).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: '+14155550000' }),
+      expect.objectContaining({ sessionId: 'session-1' }),
+      { sendMessage: false },
+    );
   });
 
   it('rejects an in-use phone number', async () => {
@@ -550,15 +568,35 @@ describe('POST /registration/phone', () => {
 
 describe('POST /registration/phone/verify', () => {
   it('verifies a registered phone number', async () => {
+    (OneTimeCode.count as any).mockResolvedValue(1);
+
     const res = await request(app)
       .post('/registration/phone/verify')
       .send({ verificationToken: '123456' });
 
     expect(res.status).toBe(200);
-    expect(verifyPhoneOTP).toHaveBeenCalled();
+    expect(OneTimeCode.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ channel: 'phone', attemptKey: 'attempt:attempt-1' }),
+    });
+    expect(verifyPhoneOTP).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      '123456',
+      expect.objectContaining({ attemptId: 'attempt-1', sessionId: 'session-1' }),
+    );
+  });
+
+  it('rejects verification when this attempt has no code waiting', async () => {
+    const res = await request(app)
+      .post('/registration/phone/verify')
+      .send({ verificationToken: '123456' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('Failed to verify OTP');
+    expect(verifyPhoneOTP).not.toHaveBeenCalled();
   });
 
   it('rejects an incorrect verification token', async () => {
+    (OneTimeCode.count as any).mockResolvedValue(1);
     (verifyPhoneOTP as any).mockResolvedValue({ verified: false });
 
     const res = await request(app)
@@ -571,6 +609,7 @@ describe('POST /registration/phone/verify', () => {
 
   it('returns 500 when verification throws', async () => {
     (verifyPhoneOTP as any).mockRejectedValue(new Error('boom'));
+    (OneTimeCode.count as any).mockResolvedValue(1);
 
     const res = await request(app)
       .post('/registration/phone/verify')
@@ -594,11 +633,8 @@ describe('POST /registration/phone/verify', () => {
 
   it('rejects verification when phone verification data is missing', async () => {
     const res = buildRes();
-    const user = buildUser({
-      phone: null,
-      phoneVerificationToken: null,
-      phoneVerificationTokenExpiry: null,
-    });
+    const user = buildUser({ phone: null });
+    (OneTimeCode.count as any).mockResolvedValue(1);
 
     await verifyRegisteredPhone(buildReq({ user, body: { verificationToken: '123456' } }), res);
 
@@ -608,13 +644,10 @@ describe('POST /registration/phone/verify', () => {
 
   it('rejects verification when the token is missing from the request', async () => {
     const res = buildRes();
-    const user = buildUser({
-      phone: '+14155552671',
-      phoneVerificationToken: '123456',
-      phoneVerificationTokenExpiry: new Date(Date.now() + 100000),
-    });
+    const user = buildUser({ phone: '+14155552671' });
+    (OneTimeCode.count as any).mockResolvedValue(1);
 
-    await verifyRegisteredPhone(buildReq({ user, body: {} }), res);
+    await verifyRegisteredPhone(buildReq({ user, body: {}, sessionId: 'session-1' }), res);
 
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });

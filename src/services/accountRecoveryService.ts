@@ -128,14 +128,14 @@ function hashCancelToken(token: string) {
 }
 
 /**
- * Issues a code for `attemptId`. When the user already has an open request on this
- * channel, the code goes on that request, so verifying it resumes the request on the new
- * attempt with its clock unchanged. Otherwise it starts a new one. Ephemeral tokens live
- * for minutes and the delay is hours, so coming back means a new attempt, and the same
- * channel is how the requester proves it is them again.
+ * Issues a code for `attemptId`, on a row of its own. When the user already has an open
+ * request on this channel, the row points at it, so verifying the code resumes that
+ * request on the new attempt with its clock unchanged. Otherwise verifying it starts a new
+ * one. Ephemeral tokens live for minutes and the delay is hours, so coming back means a new
+ * attempt, and the same channel is how the requester proves it is them again.
  *
- * Nothing earlier is cancelled here. A stranger who knows the address can call this, and
- * only a verified code may cancel the owner's request.
+ * Nothing on the open request is touched here. A stranger who knows the address can call
+ * this, and a code written onto the open request replaced the one its owner was using.
  *
  * Returns null, issuing nothing, while the channel's failure budget is spent.
  */
@@ -145,12 +145,6 @@ export async function startRecovery(userId: string, channel: RecoveryChannel, at
   }
 
   const code = generateRecoveryCode(channel);
-  const codeFields = {
-    codeAttemptId: attemptId,
-    codeHash: hashOtpToken(code),
-    codeExpiresAt: new Date(Date.now() + RECOVERY_CODE_TTL_MS),
-    failedAttempts: 0,
-  };
 
   await AccountRecoveryRequest.update(
     { state: 'void', codeHash: null, codeAttemptId: null },
@@ -162,11 +156,16 @@ export async function startRecovery(userId: string, channel: RecoveryChannel, at
     order: [['requestedAt', 'DESC']],
   });
 
-  if (open) {
-    await open.update(codeFields);
-  } else {
-    await AccountRecoveryRequest.create({ userId, channel, state: 'awaiting_code', ...codeFields });
-  }
+  await AccountRecoveryRequest.create({
+    userId,
+    channel,
+    state: 'awaiting_code',
+    resumesRequestId: open?.id ?? null,
+    codeAttemptId: attemptId,
+    codeHash: hashOtpToken(code),
+    codeExpiresAt: new Date(Date.now() + RECOVERY_CODE_TTL_MS),
+    failedAttempts: 0,
+  });
 
   return code;
 }
@@ -177,13 +176,12 @@ export type VerifyRecoveryResult =
   | { outcome: 'opened'; request: AccountRecoveryRequest; cancelToken: string }
   | { outcome: 'resumed'; request: AccountRecoveryRequest };
 
-function clearCode(request: AccountRecoveryRequest) {
+function clearCode() {
   return {
     codeHash: null,
     codeAttemptId: null,
     codeExpiresAt: null,
-    // A resumed request survives a spent or exhausted code; a new one does not.
-    ...(request.state === 'awaiting_code' ? { state: 'void' as const } : {}),
+    state: 'void' as const,
   };
 }
 
@@ -203,7 +201,7 @@ export async function verifyRecovery(
     where: {
       userId,
       codeAttemptId: attemptId,
-      state: { [Op.in]: ['awaiting_code', 'pending'] },
+      state: 'awaiting_code',
       codeHash: { [Op.ne]: null },
     },
     order: [['createdAt', 'DESC']],
@@ -216,7 +214,7 @@ export async function verifyRecovery(
   const tries = request.failedAttempts ?? 0;
 
   if (request.codeExpiresAt.getTime() <= Date.now() || tries >= MAX_RECOVERY_CODE_ATTEMPTS) {
-    await request.update(clearCode(request));
+    await request.update(clearCode());
     return { outcome: 'invalid' };
   }
 
@@ -239,23 +237,31 @@ export async function verifyRecovery(
   // Email codes are letters, compared case-insensitively like the login OTP.
   if (!otpHashMatches(request.codeHash, code.toUpperCase())) {
     if (tries + 1 >= MAX_RECOVERY_CODE_ATTEMPTS) {
-      await request.update(clearCode(request));
+      await request.update(clearCode());
     }
     return { outcome: 'invalid' };
   }
 
   await releaseRecoveryGuess(guess);
 
-  if (request.state === 'pending') {
-    await request.update({ ...clearCode(request), attemptId, failedAttempts: 0 });
-    return { outcome: 'resumed', request };
+  if (request.resumesRequestId) {
+    const [moved] = await AccountRecoveryRequest.update(
+      { attemptId },
+      { where: { id: request.resumesRequestId, userId, state: 'pending' } },
+    );
+    await request.update(clearCode());
+
+    const resumed =
+      moved === 1 ? await AccountRecoveryRequest.findByPk(request.resumesRequestId) : null;
+
+    return resumed ? { outcome: 'resumed', request: resumed } : { outcome: 'invalid' };
   }
 
   const cancelToken = randomBytes(32).toString('base64url');
   const requestedAt = new Date();
   const [opened] = await AccountRecoveryRequest.update(
     {
-      ...clearCode(request),
+      ...clearCode(),
       state: 'pending',
       attemptId,
       failedAttempts: 0,

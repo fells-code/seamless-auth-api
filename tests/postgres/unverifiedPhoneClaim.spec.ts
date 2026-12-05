@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { invalidateSystemConfigCache } from '../../src/config/getSystemConfig.js';
 import { getSequelize, initializeModels } from '../../src/models/index.js';
+import { OneTimeCode } from '../../src/models/oneTimeCodes.js';
 import { SystemConfig } from '../../src/models/systemConfig.js';
 import { User } from '../../src/models/users.js';
 import { buildSystemConfig } from '../factories/systemConfigFactory.js';
@@ -107,8 +108,9 @@ describe('a phone planted before the owner claims the account', () => {
       .set('Authorization', `Bearer ${byEmail.body.token}`);
     expect(send.status).toBe(400);
 
-    await user.reload();
-    expect(user.phoneVerificationToken).toBeNull();
+    await expect(OneTimeCode.count({ where: { userId: user.id, channel: 'phone' } })).resolves.toBe(
+      0,
+    );
   });
 
   it('does not accept a code sent before the claim', async () => {
@@ -166,8 +168,10 @@ describe('a phone planted before the owner claims the account', () => {
     expect(send.status).toBe(200);
     expect(send.body.delivery).toBeUndefined();
 
+    await expect(OneTimeCode.count({ where: { userId: user.id, channel: 'phone' } })).resolves.toBe(
+      0,
+    );
     await user.reload();
-    expect(user.phoneVerificationToken).toBeNull();
     expect(user.phoneVerified).toBe(false);
   });
 });

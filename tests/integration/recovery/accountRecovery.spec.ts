@@ -580,6 +580,9 @@ describe('POST /recovery/verify', () => {
     expect(resumed.status).toBe(200);
     expect(resumed.body.completesAt).toBe(opened.body.completesAt);
     expect(sendNoticeEmail).not.toHaveBeenCalled();
+    const pending = rows.filter((row) => row.state === 'pending');
+    expect(pending).toHaveLength(1);
+    expect(pending[0].attemptId).toBe('attempt-2');
   });
 });
 

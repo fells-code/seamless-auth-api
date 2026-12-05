@@ -17,10 +17,6 @@ export interface UserAttributes {
   phone: string | null;
   roles?: string[];
   revoked?: boolean;
-  emailVerificationToken?: string | null;
-  emailVerificationTokenExpiry?: number | null;
-  phoneVerificationToken?: string | null;
-  phoneVerificationTokenExpiry?: number | null;
   emailVerified?: boolean;
   phoneVerified?: boolean;
   phoneVerifiedAttemptId?: string | null;
@@ -41,10 +37,6 @@ export class User extends Model<UserAttributes> implements UserAttributes {
   declare email: string;
   declare phone: string | null;
   declare revoked: boolean;
-  declare emailVerificationToken: string | null;
-  declare emailVerificationTokenExpiry: number | null;
-  declare phoneVerificationToken: string | null;
-  declare phoneVerificationTokenExpiry: number | null;
   declare emailVerified: boolean;
   declare phoneVerified: boolean;
   declare phoneVerifiedAttemptId: string | null;
@@ -115,22 +107,6 @@ const initializeUserModel = (sequelize: Sequelize) => {
         type: DataTypes.ARRAY(DataTypes.STRING),
         allowNull: false,
         defaultValue: [],
-      },
-      emailVerificationToken: {
-        type: DataTypes.STRING,
-        allowNull: true,
-      },
-      emailVerificationTokenExpiry: {
-        type: DataTypes.BIGINT,
-        allowNull: true,
-      },
-      phoneVerificationToken: {
-        type: DataTypes.STRING,
-        allowNull: true,
-      },
-      phoneVerificationTokenExpiry: {
-        type: DataTypes.BIGINT,
-        allowNull: true,
       },
       revoked: {
         type: DataTypes.BOOLEAN,

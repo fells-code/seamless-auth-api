@@ -4,6 +4,7 @@ import { Application } from 'express';
 
 import { createApp } from '../../../src/app';
 import { getSystemConfig } from '../../../src/config/getSystemConfig.js';
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { verifyPhoneOTP, verifyEmailOTP } from '../../../src/utils/otp.js';
 
 let app: Application;
@@ -18,6 +19,8 @@ beforeEach(() => {
   // The shared auth mock injects an already verified account, which email verification
   // refuses unless email OTP is a login method.
   (getSystemConfig as any).mockResolvedValue({ login_methods: ['passkey', 'email_otp'] });
+  // A code is waiting, so each rejection below comes from verification itself.
+  (OneTimeCode.count as any).mockResolvedValue(1);
 });
 
 describe('OTP Security - Phone Verification', () => {
@@ -48,8 +51,6 @@ describe('OTP Security - Phone Verification', () => {
     (verifyPhoneOTP as any).mockResolvedValue({
       user: {
         id: 'user-1',
-        phoneVerificationToken: '123456',
-        phoneVerificationTokenExpiry: new Date(Date.now() - 1000), // expired
         email: 'test@example.com',
         phone: '+14155552671',
         verified: true,
@@ -73,8 +74,6 @@ describe('OTP Security - Phone Verification', () => {
     (verifyPhoneOTP as any).mockResolvedValue({
       user: {
         id: 'user-1',
-        phoneVerificationToken: '123456',
-        phoneVerificationTokenExpiry: new Date(Date.now() + 100000),
         email: 'test@example.com',
         phone: '+14155552671',
         verified: true,
@@ -123,8 +122,6 @@ describe('OTP Security - Email Verification', () => {
     (verifyEmailOTP as any).mockResolvedValue({
       user: {
         id: 'user-1',
-        emailVerificationToken: '123456',
-        emailVerificationTokenExpiry: new Date(Date.now() - 1000),
         email: 'test@example.com',
         phone: '+14155552671',
         verified: true,

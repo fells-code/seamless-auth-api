@@ -5,10 +5,17 @@
  */
 
 import { randomInt, timingSafeEqual } from 'crypto';
+import { Op, type Transaction, UniqueConstraintError } from 'sequelize';
 
+import { otpAttemptKey, type OtpScope } from '../lib/otpScope.js';
 import { reviewCodeFor } from '../lib/reviewAccounts.js';
+import { OneTimeCode, OneTimeCodeChannel } from '../models/oneTimeCodes.js';
 import { User } from '../models/users.js';
-import { claimUnverifiedAccount } from '../services/accountClaim.js';
+import {
+  claimUnverifiedAccount,
+  discardOtherAttemptsCodes,
+  withLockedUser,
+} from '../services/accountClaim.js';
 import { sendOTPEmail, sendOTPSMS } from '../services/messagingService.js';
 import getLogger from './logger.js';
 import { hashSha256 } from './utils.js';
@@ -49,45 +56,94 @@ export function otpHashMatches(storedHash: string, code: string) {
   return safeStringEqual(storedHash, hashOtpToken(code.trim()));
 }
 
-function otpMatchesStoredValue(
-  storedToken: string,
-  verificationToken: string,
-  normalize: (token: string) => string,
+const OTP_TTL_MS = 5 * 60 * 1000;
+
+export { otpAttemptKey, type OtpScope } from '../lib/otpScope.js';
+
+async function storeOtp(
+  user: User,
+  channel: OneTimeCodeChannel,
+  destination: string,
+  code: string,
+  scope: OtpScope,
 ) {
-  // OTPs are always stored hashed (`sha256:` prefix). Compare the hash of the
-  // normalized submission against the stored hash in constant time. Plaintext OTPs
-  // are no longer accepted; any issued before hashing (5-min TTL) simply expire.
-  return safeStringEqual(storedToken, hashOtpToken(normalize(verificationToken)));
+  const now = new Date();
+  const attemptKey = otpAttemptKey(scope);
+
+  await OneTimeCode.destroy({
+    where: {
+      userId: user.id,
+      [Op.or]: [{ expiresAt: { [Op.lte]: now } }, { channel, attemptKey }],
+    },
+  });
+
+  const issued = {
+    destination,
+    codeHash: hashOtpToken(code),
+    expiresAt: new Date(now.getTime() + OTP_TTL_MS),
+  };
+
+  try {
+    await OneTimeCode.create({ userId: user.id, channel, attemptKey, ...issued });
+  } catch (error) {
+    // A resend for the same attempt stored its row between the delete and this insert. The
+    // code about to be sent is this one, so it replaces that row rather than failing the send.
+    if (!(error instanceof UniqueConstraintError)) throw error;
+
+    await OneTimeCode.update(issued, { where: { userId: user.id, channel, attemptKey } });
+  }
 }
 
-type OtpIssuance =
-  | { emailVerificationToken: string; emailVerificationTokenExpiry: number }
-  | { phoneVerificationToken: string; phoneVerificationTokenExpiry: number };
+/** Whether this attempt has a live code waiting on the channel. */
+export async function hasPendingOtp(user: User, channel: OneTimeCodeChannel, scope: OtpScope) {
+  const pending = await OneTimeCode.count({
+    where: {
+      userId: user.id,
+      channel,
+      attemptKey: otpAttemptKey(scope),
+      expiresAt: { [Op.gt]: new Date() },
+    },
+  });
 
-// Two requests holding the same code both pass the in-memory comparison, so the clear is
-// conditional on the issuance that was compared: whichever clears it first wins and the
-// other sees no affected rows. The expiry is part of the match because a review account
-// is issued the same code each time, so the hash alone does not identify one issuance.
+  return pending > 0;
+}
+
+// Deleting the row is the claim: two requests holding the same code cannot both delete it,
+// so exactly one of them goes on to apply the verification. The user row is locked before
+// it is read, so what `apply` decides from is what is saved.
 async function consumeOtp(
   user: User,
-  issuance: OtpIssuance,
-  applyVerification: () => void,
+  channel: OneTimeCodeChannel,
+  destination: string | null,
+  code: string,
+  scope: OtpScope,
+  apply: (user: User, transaction: Transaction) => boolean | Promise<boolean>,
 ): Promise<boolean> {
-  const cleared = Object.fromEntries(Object.keys(issuance).map((column) => [column, null]));
+  if (!destination) return false;
 
   return User.sequelize!.transaction(async (transaction) => {
-    const [claimed] = await User.update(cleared, {
-      where: { id: user.id, ...issuance },
+    const claimed = await OneTimeCode.destroy({
+      where: {
+        userId: user.id,
+        channel,
+        attemptKey: otpAttemptKey(scope),
+        destination,
+        codeHash: hashOtpToken(code),
+        expiresAt: { [Op.gt]: new Date() },
+      },
       transaction,
     });
 
-    if (claimed === 0) {
-      return false;
-    }
+    if (claimed === 0) return false;
 
-    applyVerification();
-    await user.save({ transaction });
-    return true;
+    return withLockedUser(
+      user,
+      async (locked, tx) => {
+        const current = channel === 'email' ? locked.email : locked.phone;
+        return current === destination && apply(locked, tx);
+      },
+      transaction,
+    );
   });
 }
 
@@ -105,28 +161,21 @@ export const generateRandomPhoneOTP = (): number => {
 
 export const generateEmailOTP = async (
   user: User,
+  scope: OtpScope,
   options: GenerateOtpOptions = {},
 ): Promise<string> => {
   if (!user) {
     throw new Error('Cannot generate email OTP for non-exsistent user');
   }
 
-  // Set the token and the expiry time (ALWAYS 5 mins)
-  const now = new Date();
-  now.setMinutes(now.getMinutes() + 5);
-
   const reviewCode = reviewCodeFor(user.email);
   if (reviewCode) {
     logger.info('Issuing the configured review code to a review account');
   }
   const emailToken = reviewCode ?? generateRandomEmailOTP();
-  const emailVerificationTokenExpiry = now.getTime();
 
   try {
-    await user.update({
-      emailVerificationToken: hashOtpToken(normalizeEmailOtp(emailToken)),
-      emailVerificationTokenExpiry,
-    });
+    await storeOtp(user, 'email', user.email, normalizeEmailOtp(emailToken), scope);
   } catch (error) {
     logger.error(`Error generate email OTP: ${error}`);
     throw new Error('Failed to set user OTP', { cause: error });
@@ -142,6 +191,7 @@ export const generateEmailOTP = async (
 
 export const generatePhoneOTP = async (
   user: User,
+  scope: OtpScope,
   options: GenerateOtpOptions = {},
 ): Promise<number> => {
   if (!user) {
@@ -152,18 +202,10 @@ export const generatePhoneOTP = async (
     throw new Error('Cannot generate phone OTP without a registered phone number');
   }
 
-  // Set the token and the expiry time (ALWAYS 5 mins)
-  const now = new Date();
-  now.setMinutes(now.getMinutes() + 5);
-
   const phoneToken = generateRandomPhoneOTP();
-  const phoneVerificationTokenExpiry = now.getTime();
 
   try {
-    await user.update({
-      phoneVerificationToken: hashOtpToken(String(phoneToken)),
-      phoneVerificationTokenExpiry,
-    });
+    await storeOtp(user, 'phone', user.phone, String(phoneToken), scope);
   } catch (error) {
     logger.error(`Error generate phone OTP: ${error}`);
     throw new Error('Failed to set user OTP', { cause: error });
@@ -176,95 +218,79 @@ export const generatePhoneOTP = async (
   return phoneToken;
 };
 
+export interface VerifyOtpOptions {
+  /** Recorded as the attempt that verified the phone, which a later claim reads. */
+  attemptId?: string;
+  /**
+   * Refuse once the account is verified. Proving a phone on an account that signs in takes
+   * an access session, so the registration route must not succeed against a claim that
+   * landed after it read the account.
+   */
+  unverifiedOnly?: boolean;
+}
+
 export const verifyPhoneOTP = async (
   user: User,
   verificationToken: string,
-  attemptId?: string,
+  scope: OtpScope,
+  options: VerifyOtpOptions = {},
 ): Promise<{ user: User; verified: boolean }> => {
-  if (!user || !user.phoneVerificationToken || !user.phoneVerificationTokenExpiry) {
-    throw new Error('Cannot verify phone OTP due to incomplete user data');
+  let verified: boolean;
+
+  try {
+    verified = await consumeOtp(
+      user,
+      'phone',
+      user.phone,
+      normalizePhoneOtp(verificationToken),
+      scope,
+      (locked) => {
+        if (options.unverifiedOnly && locked.verified) return false;
+
+        locked.phoneVerified = true;
+        locked.phoneVerifiedAttemptId = options.attemptId ?? null;
+
+        if (locked.emailVerified && !locked.verified) {
+          locked.verified = true;
+        }
+        return true;
+      },
+    );
+  } catch (error) {
+    logger.error(`Error verifying phone OTP: ${error}`);
+    throw new Error('Failed to update user verification via phone OTP', { cause: error });
   }
 
-  if (
-    otpMatchesStoredValue(user.phoneVerificationToken, verificationToken, normalizePhoneOtp) &&
-    user.phoneVerificationTokenExpiry > new Date().getTime()
-  ) {
-    let claimed: boolean;
-    try {
-      claimed = await consumeOtp(
-        user,
-        {
-          phoneVerificationToken: user.phoneVerificationToken,
-          phoneVerificationTokenExpiry: user.phoneVerificationTokenExpiry,
-        },
-        () => {
-          user.phoneVerified = true;
-          user.phoneVerificationToken = null;
-          user.phoneVerificationTokenExpiry = null;
-          user.phoneVerifiedAttemptId = attemptId ?? null;
-
-          if (user.emailVerified && !user.verified) {
-            user.verified = true;
-          }
-        },
-      );
-    } catch (error) {
-      logger.error(`Error verifying phone OTP: ${error}`);
-      throw new Error('Failed to update user verification via phone OTP', { cause: error });
-    }
-
-    if (!claimed) {
-      logger.warn('Phone OTP was consumed by a concurrent verification');
-      return { user, verified: false };
-    }
-  } else {
-    return { user, verified: false };
-  }
-
-  return { user, verified: true };
+  return { user, verified };
 };
 
 export const verifyEmailOTP = async (
   user: User,
   verificationToken: string,
-  attemptId?: string,
+  scope: OtpScope,
+  options: Pick<VerifyOtpOptions, 'attemptId'> = {},
 ): Promise<{ user: User; verified: boolean }> => {
-  if (!user || !user.emailVerificationToken || !user.emailVerificationTokenExpiry) {
-    throw new Error('Cannot verify email OTP due to incomplete user data');
+  let verified: boolean;
+
+  try {
+    verified = await consumeOtp(
+      user,
+      'email',
+      user.email,
+      normalizeEmailOtp(verificationToken),
+      scope,
+      async (locked, transaction) => {
+        locked.emailVerified = true;
+        if (claimUnverifiedAccount(locked, options.attemptId)) {
+          await discardOtherAttemptsCodes(locked, scope, transaction);
+        }
+        return true;
+      },
+    );
+  } catch (error) {
+    logger.error(`Error verifying email OTP: ${error}`);
+    throw new Error('Failed to update user verification via email OTP', { cause: error });
   }
 
-  if (
-    otpMatchesStoredValue(user.emailVerificationToken, verificationToken, normalizeEmailOtp) &&
-    user.emailVerificationTokenExpiry > new Date().getTime()
-  ) {
-    let claimed: boolean;
-    try {
-      claimed = await consumeOtp(
-        user,
-        {
-          emailVerificationToken: user.emailVerificationToken,
-          emailVerificationTokenExpiry: user.emailVerificationTokenExpiry,
-        },
-        () => {
-          user.emailVerified = true;
-          user.emailVerificationToken = null;
-          user.emailVerificationTokenExpiry = null;
-
-          claimUnverifiedAccount(user, attemptId);
-        },
-      );
-    } catch (error) {
-      logger.error(`Error verifying email OTP: ${error}`);
-      throw new Error('Failed to update user verification via email OTP', { cause: error });
-    }
-
-    if (!claimed) {
-      logger.warn('Email OTP was consumed by a concurrent verification');
-      return { user, verified: false };
-    }
-  } else {
-    return { user, verified: false };
-  }
-
-  return { user, verified: true };
+  return { user, verified };
 };
