@@ -12,6 +12,7 @@ import { getSystemConfig } from '../config/getSystemConfig.js';
 import { EPHEMERAL_TOKEN_TTL_SECONDS } from '../lib/ephemeralTokenTtl.js';
 import { canReturnExternalDelivery } from '../lib/externalDelivery.js';
 import { withOwnerAdminRole } from '../lib/ownerAdmin.js';
+import { isPhoneInUseError, PHONE_IN_USE_BODY } from '../lib/phoneInUse.js';
 import { reviewAccountMetadata } from '../lib/reviewAccounts.js';
 import { signEphemeralToken } from '../lib/token.js';
 import { User } from '../models/users.js';
@@ -112,7 +113,9 @@ export const register = async (req: Request, res: Response) => {
 
     const [existingEmailUser, existingPhoneUser] = await Promise.all([
       User.findOne({ where: { email: normalizedEmail } }),
-      normalizedPhone ? User.findOne({ where: { phone: normalizedPhone } }) : Promise.resolve(null),
+      normalizedPhone
+        ? User.findOne({ where: { phone: normalizedPhone, phoneVerified: true } })
+        : Promise.resolve(null),
     ]);
 
     // Recorded rather than refused. Answering 409 told an unauthenticated caller whether
@@ -138,8 +141,9 @@ export const register = async (req: Request, res: Response) => {
       });
     }
 
-    // A phone already held by another account is dropped rather than attached, so a
-    // conflicting one cannot change the answer or breach the unique constraint.
+    // A phone another account has verified is dropped rather than attached, so a
+    // conflicting one cannot change the answer. One only attached elsewhere is no conflict:
+    // unproven numbers do not hold the number against its owner.
     const attachablePhone = existingPhoneUser ? null : normalizedPhone;
 
     let user: User;
@@ -172,8 +176,7 @@ export const register = async (req: Request, res: Response) => {
 
         const raced = await User.findOne({ where: { email: normalizedEmail } });
 
-        // Something other than this address, so there is no account to continue as. The
-        // unique index on phone is the only other one an insert here can breach.
+        // Something other than this address, so there is no account to continue as.
         if (!raced) throw error;
 
         logger.info('Registration raced another request for the same address');
@@ -309,22 +312,10 @@ export const registerPhone = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid data' });
     }
 
-    const existingPhoneUser = await User.findOne({ where: { phone: normalizedPhone } });
-
-    if (existingPhoneUser && existingPhoneUser.id !== user.id) {
-      await AuthEventService.log({
-        userId: user.id,
-        type: 'registration_suspicious',
-        req,
-        metadata: { reason: 'Phone registration attempted with an in-use phone number.' },
-      });
-
-      return res.status(409).json({
-        error: 'Phone number in use',
-        message: 'The provided phone number is already registered to another account.',
-      });
-    }
-
+    // No answer here says whether another account holds the number: that would tell any
+    // signed-in caller which numbers are registered. A code goes out either way, and a
+    // number another account has verified is refused only at verification, to the person
+    // who has just shown they hold it.
     const phoneChanged = user.phone !== normalizedPhone;
 
     await user.update({
@@ -432,6 +423,16 @@ export const verifyRegisteredPhone = async (req: Request, res: Response) => {
 
     return res.status(200).json({ message: 'Success' });
   } catch (error: unknown) {
+    if (isPhoneInUseError(error)) {
+      await AuthEventService.log({
+        userId: user.id,
+        type: 'verify_otp_failed',
+        req,
+        metadata: { reason: 'Phone already verified on another account.' },
+      });
+      return res.status(409).json(PHONE_IN_USE_BODY);
+    }
+
     logger.error(`Failed to verify registered phone: ${String(error)}`);
     return res.status(500).json({ error: 'Internal server error' });
   }
