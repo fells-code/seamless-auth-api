@@ -1,24 +1,30 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { literal, Op } from 'sequelize';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Session } from '../../../src/models/sessions.js';
 import { AuthEventService } from '../../../src/services/authEventService.js';
 import {
-  EVICTION_REASON,
   enforceConcurrentSessionLimit,
+  EVICTION_REASON,
+  withConcurrentSessionSlot,
 } from '../../../src/services/concurrentSessionPolicy.js';
+import { revokeOrphanedChildSessions } from '../../../src/services/sessionService.js';
 
 const NOW = new Date('2026-08-30T12:00:00.000Z');
-
-function buildActiveSession(id: string) {
-  return { id, update: vi.fn().mockResolvedValue(undefined) };
-}
 
 function req() {
   return { ip: '127.0.0.1', headers: {}, get: () => undefined } as never;
 }
 
+function evictedIds() {
+  return (Session.update as any).mock.calls
+    .filter(([values]: any[]) => values.revokedReason === EVICTION_REASON)
+    .map(([, options]: any[]) => options.where.id);
+}
+
 beforeEach(() => {
   (Session.findAll as any).mockResolvedValue([]);
+  (Session.update as any).mockResolvedValue([1]);
 });
 
 describe('when no limit is configured', () => {
@@ -48,7 +54,7 @@ describe('when no limit is configured', () => {
 
 describe('when the user is below the limit', () => {
   it('leaves existing sessions alone', async () => {
-    (Session.findAll as any).mockResolvedValue([buildActiveSession('s-1')]);
+    (Session.findAll as any).mockResolvedValue([{ id: 's-1' }]);
 
     const evicted = await enforceConcurrentSessionLimit({
       userId: 'user-1',
@@ -58,15 +64,14 @@ describe('when the user is below the limit', () => {
     });
 
     expect(evicted).toBe(0);
+    expect(Session.update).not.toHaveBeenCalled();
     expect(AuthEventService.log).not.toHaveBeenCalled();
   });
 });
 
 describe('when the user is at the limit', () => {
-  it('revokes the oldest to make room for the new session', async () => {
-    const oldest = buildActiveSession('s-oldest');
-    const newer = buildActiveSession('s-newer');
-    (Session.findAll as any).mockResolvedValue([oldest, newer]);
+  it('revokes the oldest head, conditionally, to make room for the new session', async () => {
+    (Session.findAll as any).mockResolvedValue([{ id: 's-oldest' }, { id: 's-newer' }]);
 
     const evicted = await enforceConcurrentSessionLimit({
       userId: 'user-1',
@@ -76,32 +81,38 @@ describe('when the user is at the limit', () => {
     });
 
     expect(evicted).toBe(1);
-    expect(oldest.update).toHaveBeenCalledWith({
-      revokedAt: NOW,
-      revokedReason: EVICTION_REASON,
-    });
-    expect(newer.update).not.toHaveBeenCalled();
+    expect(Session.update).toHaveBeenCalledTimes(1);
+    expect(Session.update).toHaveBeenCalledWith(
+      { revokedAt: NOW, revokedReason: EVICTION_REASON },
+      { where: { id: 's-oldest', revokedAt: null, replacedBySessionId: null } },
+    );
+    expect(revokeOrphanedChildSessions).toHaveBeenCalledWith({ id: 's-oldest' });
   });
 
-  it('asks for active sessions oldest first', async () => {
-    (Session.findAll as any).mockResolvedValue([buildActiveSession('s-1')]);
+  // A refresh writes a new row, so ordering by the row let a session that refreshes
+  // often stay newest forever.
+  it('asks for active sessions by when their sign-in started', async () => {
+    (Session.findAll as any).mockResolvedValue([{ id: 's-1' }]);
 
     await enforceConcurrentSessionLimit({ userId: 'user-1', limit: 1, req: req(), now: NOW });
 
-    expect(Session.findAll).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          userId: 'user-1',
-          revokedAt: null,
-          replacedBySessionId: null,
-        }),
-        order: [['createdAt', 'ASC']],
-      }),
-    );
+    expect(Session.findAll).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        revokedAt: null,
+        replacedBySessionId: null,
+        parentSessionId: null,
+        expiresAt: { [Op.gt]: NOW },
+      },
+      order: [
+        [literal('COALESCE("chainStartedAt", "createdAt")'), 'ASC'],
+        ['createdAt', 'ASC'],
+      ],
+    });
   });
 
   it('records an auth event naming the session it ended', async () => {
-    (Session.findAll as any).mockResolvedValue([buildActiveSession('s-oldest')]);
+    (Session.findAll as any).mockResolvedValue([{ id: 's-oldest' }]);
 
     await enforceConcurrentSessionLimit({ userId: 'user-1', limit: 1, req: req(), now: NOW });
 
@@ -115,12 +126,55 @@ describe('when the user is at the limit', () => {
   });
 });
 
+describe('when a refresh rotates the oldest while it is evicted', () => {
+  it('follows the chain to the replacement and evicts that', async () => {
+    (Session.findAll as any).mockResolvedValue([{ id: 's-old' }]);
+    (Session.update as any).mockResolvedValueOnce([0]).mockResolvedValueOnce([1]);
+    (Session.findByPk as any).mockImplementation(async (id: string) =>
+      id === 's-old'
+        ? { id: 's-old', revokedAt: null, replacedBySessionId: 's-new' }
+        : { id: 's-new', revokedAt: null, replacedBySessionId: null },
+    );
+
+    const evicted = await enforceConcurrentSessionLimit({
+      userId: 'user-1',
+      limit: 1,
+      req: req(),
+      now: NOW,
+    });
+
+    expect(evicted).toBe(1);
+    expect(evictedIds()).toEqual(['s-old', 's-new']);
+    expect(AuthEventService.log).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ sessionId: 's-new' }) }),
+    );
+  });
+
+  it.each([
+    ['revoked meanwhile', { id: 's-old', revokedAt: NOW, replacedBySessionId: 's-new' }],
+    ['gone', null],
+  ])('counts nothing when the chain was %s', async (_label, row) => {
+    (Session.findAll as any).mockResolvedValue([{ id: 's-old' }]);
+    (Session.update as any).mockResolvedValue([0]);
+    (Session.findByPk as any).mockResolvedValue(row);
+
+    const evicted = await enforceConcurrentSessionLimit({
+      userId: 'user-1',
+      limit: 1,
+      req: req(),
+      now: NOW,
+    });
+
+    expect(evicted).toBe(0);
+    expect(AuthEventService.log).not.toHaveBeenCalled();
+  });
+});
+
 describe('when the user is over the limit', () => {
   // Lowering the limit leaves users above it. They should converge on the next
   // sign-in rather than shedding one session per login forever.
   it('evicts everything above the limit in one pass', async () => {
-    const sessions = ['s-1', 's-2', 's-3', 's-4'].map(buildActiveSession);
-    (Session.findAll as any).mockResolvedValue(sessions);
+    (Session.findAll as any).mockResolvedValue(['s-1', 's-2', 's-3', 's-4'].map((id) => ({ id })));
 
     const evicted = await enforceConcurrentSessionLimit({
       userId: 'user-1',
@@ -130,10 +184,7 @@ describe('when the user is over the limit', () => {
     });
 
     expect(evicted).toBe(3);
-    for (const session of sessions.slice(0, 3)) {
-      expect(session.update).toHaveBeenCalled();
-    }
-    expect(sessions[3].update).not.toHaveBeenCalled();
+    expect(evictedIds()).toEqual(['s-1', 's-2', 's-3']);
     expect(AuthEventService.log).toHaveBeenCalledTimes(3);
   });
 });
@@ -147,5 +198,87 @@ describe('when eviction fails', () => {
     await expect(
       enforceConcurrentSessionLimit({ userId: 'user-1', limit: 1, req: req(), now: NOW }),
     ).resolves.toBe(0);
+  });
+});
+
+describe('withConcurrentSessionSlot', () => {
+  const outer = { id: 'outer' };
+  const savepoint = { id: 'savepoint' };
+  let sequelize: { transaction: ReturnType<typeof vi.fn>; query: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => {
+    sequelize = {
+      transaction: vi.fn(async (...args: any[]) => {
+        const fn = args[args.length - 1];
+        return fn(args.length === 2 ? savepoint : outer);
+      }),
+      query: vi.fn(async () => []),
+    };
+    (Session as any).sequelize = sequelize;
+  });
+
+  afterEach(() => {
+    delete (Session as any).sequelize;
+  });
+
+  it('creates without a transaction or lock when no limit is set', async () => {
+    const create = vi.fn(async () => 'created');
+
+    await expect(
+      withConcurrentSessionSlot({ userId: 'user-1', limit: null, req: req() }, create),
+    ).resolves.toBe('created');
+
+    expect(create).toHaveBeenCalledWith();
+    expect(sequelize.transaction).not.toHaveBeenCalled();
+  });
+
+  it('locks the user, evicts in a savepoint and creates in the same transaction', async () => {
+    (Session.findAll as any).mockResolvedValue([{ id: 's-oldest' }]);
+    const create = vi.fn(async () => 'created');
+
+    const created = await withConcurrentSessionSlot(
+      { userId: 'user-1', limit: 1, req: req(), now: NOW },
+      create,
+    );
+
+    expect(created).toBe('created');
+    expect(sequelize.query).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(:lockClass, hashtext(:userId))',
+      expect.objectContaining({
+        replacements: expect.objectContaining({ userId: 'user-1' }),
+        transaction: outer,
+      }),
+    );
+    expect(sequelize.transaction).toHaveBeenCalledWith(
+      { transaction: outer },
+      expect.any(Function),
+    );
+    expect(Session.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({ transaction: savepoint }),
+    );
+    expect(Session.update).toHaveBeenCalledWith(expect.anything(), {
+      where: { id: 's-oldest', revokedAt: null, replacedBySessionId: null },
+      transaction: savepoint,
+    });
+    expect(create).toHaveBeenCalledWith(outer);
+
+    // The cascade and the audit event read the eviction as committed, so they follow it.
+    const createOrder = create.mock.invocationCallOrder[0];
+    expect((AuthEventService.log as any).mock.invocationCallOrder[0]).toBeGreaterThan(createOrder);
+    expect((revokeOrphanedChildSessions as any).mock.invocationCallOrder[0]).toBeGreaterThan(
+      createOrder,
+    );
+  });
+
+  it('still creates the session when the eviction fails', async () => {
+    (Session.findAll as any).mockRejectedValue(new Error('database is down'));
+    const create = vi.fn(async () => 'created');
+
+    await expect(
+      withConcurrentSessionSlot({ userId: 'user-1', limit: 1, req: req() }, create),
+    ).resolves.toBe('created');
+
+    expect(create).toHaveBeenCalledWith(outer);
+    expect(AuthEventService.log).not.toHaveBeenCalled();
   });
 });
