@@ -1,8 +1,10 @@
 import { mintInternalServiceToken } from '../../factories/serviceTokenFactory.js';
+import { Op } from 'sequelize';
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Application } from 'express';
 
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { User } from '../../../src/models/users.js';
 import { Credential } from '../../../src/models/credentials.js';
 import { MagicLinkToken } from '../../../src/models/magicLinks.js';
@@ -901,6 +903,10 @@ describe('magic link attempt binding and redemption', () => {
     );
     expect(user.reload).toHaveBeenCalledWith(expect.objectContaining({ lock: true }));
     expect(user.save).toHaveBeenCalled();
+    expect(OneTimeCode.destroy).toHaveBeenCalledWith({
+      where: { userId: user.id, attemptKey: { [Op.ne]: expect.stringMatching(/^attempt:/) } },
+      transaction: expect.anything(),
+    });
   });
 
   it('decides the claim from the locked row, not the copy loaded before it', async () => {
@@ -924,6 +930,7 @@ describe('magic link attempt binding and redemption', () => {
     expect(res.status).toBe(200);
     expect(user).toEqual(expect.objectContaining({ phone: '+15550100', phoneVerified: true }));
     expect(user.save).not.toHaveBeenCalled();
+    expect(OneTimeCode.destroy).not.toHaveBeenCalled();
   });
 
   it('keeps a phone the same attempt verified', async () => {

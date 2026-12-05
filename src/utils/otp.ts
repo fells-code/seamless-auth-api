@@ -5,12 +5,17 @@
  */
 
 import { randomInt, timingSafeEqual } from 'crypto';
-import { Op, UniqueConstraintError } from 'sequelize';
+import { Op, type Transaction, UniqueConstraintError } from 'sequelize';
 
+import { otpAttemptKey, type OtpScope } from '../lib/otpScope.js';
 import { reviewCodeFor } from '../lib/reviewAccounts.js';
 import { OneTimeCode, OneTimeCodeChannel } from '../models/oneTimeCodes.js';
 import { User } from '../models/users.js';
-import { claimUnverifiedAccount, withLockedUser } from '../services/accountClaim.js';
+import {
+  claimUnverifiedAccount,
+  discardOtherAttemptsCodes,
+  withLockedUser,
+} from '../services/accountClaim.js';
 import { sendOTPEmail, sendOTPSMS } from '../services/messagingService.js';
 import getLogger from './logger.js';
 import { hashSha256 } from './utils.js';
@@ -53,22 +58,7 @@ export function otpHashMatches(storedHash: string, code: string) {
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 
-/**
- * Who a code belongs to: the sign-in or registration attempt an ephemeral token carries,
- * or the access session that asked for it. A code is only checked against the codes its
- * own attempt was sent, so a send from another attempt neither replaces it nor can be
- * used in its place.
- */
-export interface OtpScope {
-  attemptId?: string;
-  sessionId?: string;
-}
-
-export function otpAttemptKey(scope: OtpScope): string {
-  if (scope.attemptId) return `attempt:${scope.attemptId}`;
-  if (scope.sessionId) return `session:${scope.sessionId}`;
-  return 'unscoped';
-}
+export { otpAttemptKey, type OtpScope } from '../lib/otpScope.js';
 
 async function storeOtp(
   user: User,
@@ -127,7 +117,7 @@ async function consumeOtp(
   destination: string | null,
   code: string,
   scope: OtpScope,
-  apply: (user: User) => boolean,
+  apply: (user: User, transaction: Transaction) => boolean | Promise<boolean>,
 ): Promise<boolean> {
   if (!destination) return false;
 
@@ -148,9 +138,9 @@ async function consumeOtp(
 
     return withLockedUser(
       user,
-      (locked) => {
+      async (locked, tx) => {
         const current = channel === 'email' ? locked.email : locked.phone;
-        return current === destination && apply(locked);
+        return current === destination && apply(locked, tx);
       },
       transaction,
     );
@@ -289,9 +279,11 @@ export const verifyEmailOTP = async (
       user.email,
       normalizeEmailOtp(verificationToken),
       scope,
-      (locked) => {
+      async (locked, transaction) => {
         locked.emailVerified = true;
-        claimUnverifiedAccount(locked, options.attemptId);
+        if (claimUnverifiedAccount(locked, options.attemptId)) {
+          await discardOtherAttemptsCodes(locked, scope, transaction);
+        }
         return true;
       },
     );

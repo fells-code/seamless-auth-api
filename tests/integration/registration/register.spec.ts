@@ -647,7 +647,7 @@ describe('POST /registration/phone/verify', () => {
     const user = buildUser({ phone: '+14155552671' });
     (OneTimeCode.count as any).mockResolvedValue(1);
 
-    await verifyRegisteredPhone(buildReq({ user, body: {} }), res);
+    await verifyRegisteredPhone(buildReq({ user, body: {}, sessionId: 'session-1' }), res);
 
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });

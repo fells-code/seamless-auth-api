@@ -32,7 +32,7 @@ afterAll(async () => {
 // the first was waiting on. Each attempt now holds its own row.
 describe('one-time codes per attempt', () => {
   it('keeps a code for each attempt, and each verifies only on its own', async () => {
-    const user = await createUser();
+    const user = await createUser({ verified: true, emailVerified: true });
     const a = { attemptId: randomUUID() };
     const b = { attemptId: randomUUID() };
 
@@ -51,6 +51,19 @@ describe('one-time codes per attempt', () => {
     expect(await OneTimeCode.count({ where: { userId: user.id } })).toBe(0);
   });
 
+  it("drops other attempts' codes when one attempt claims the account", async () => {
+    const user = await createUser({ phone: `+1415${String(Date.now()).slice(-7)}` });
+    const owner = { attemptId: randomUUID() };
+    const other = { attemptId: randomUUID() };
+
+    const ownerCode = await generateEmailOTP(user, owner, send);
+    const otherPhoneCode = await generatePhoneOTP(user, other, send);
+
+    expect((await verifyEmailOTP(user, ownerCode, owner)).verified).toBe(true);
+    expect(await OneTimeCode.count({ where: { userId: user.id } })).toBe(0);
+    expect((await verifyPhoneOTP(user, String(otherPhoneCode), other)).verified).toBe(false);
+  });
+
   it('does not verify a code on an attempt that was never sent one', async () => {
     const user = await createUser({ phone: `+1415${String(Date.now()).slice(-7)}` });
     const a = { attemptId: randomUUID() };
@@ -63,7 +76,7 @@ describe('one-time codes per attempt', () => {
     expect((await verifyPhoneOTP(user, String(code), { sessionId: randomUUID() })).verified).toBe(
       false,
     );
-    expect((await verifyPhoneOTP(user, String(code), {})).verified).toBe(false);
+    await expect(verifyPhoneOTP(user, String(code), {})).rejects.toThrow();
     await expect(User.findByPk(user.id)).resolves.toMatchObject({ phoneVerified: false });
 
     expect((await verifyPhoneOTP(user, String(code), a)).verified).toBe(true);

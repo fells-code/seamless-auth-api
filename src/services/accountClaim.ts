@@ -4,8 +4,10 @@
  * See LICENSE file in the project root for full license information
  */
 
-import type { Transaction } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 
+import { otpAttemptKey, type OtpScope } from '../lib/otpScope.js';
+import { OneTimeCode } from '../models/oneTimeCodes.js';
 import { User } from '../models/users.js';
 
 /**
@@ -57,4 +59,22 @@ export async function withLockedUser(
   };
 
   return transaction ? run(transaction) : User.sequelize!.transaction(run);
+}
+
+/**
+ * Drops the codes other attempts are still waiting on, once an account has been claimed.
+ * They were requested before anyone proved the address, so none may finish a flow on the
+ * account it now is. With no scope, every pending code goes.
+ */
+export async function discardOtherAttemptsCodes(
+  user: User,
+  scope: OtpScope | null,
+  transaction: Transaction,
+): Promise<void> {
+  const keep = scope?.attemptId || scope?.sessionId ? otpAttemptKey(scope) : null;
+
+  await OneTimeCode.destroy({
+    where: keep ? { userId: user.id, attemptKey: { [Op.ne]: keep } } : { userId: user.id },
+    transaction,
+  });
 }

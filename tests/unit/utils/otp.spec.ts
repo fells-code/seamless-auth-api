@@ -136,10 +136,10 @@ describe('OTP utils', () => {
   });
 
   describe('otpAttemptKey', () => {
-    it('keys on the attempt, then the session, then nothing', () => {
+    it('keys on the attempt, then the session, and refuses neither', () => {
       expect(otpAttemptKey({ attemptId: 'a', sessionId: 's' })).toBe('attempt:a');
       expect(otpAttemptKey({ sessionId: 's' })).toBe('session:s');
-      expect(otpAttemptKey({})).toBe('unscoped');
+      expect(() => otpAttemptKey({})).toThrow('needs an attempt or session scope');
     });
   });
 
@@ -491,6 +491,19 @@ describe('OTP utils', () => {
         }),
         transaction: {},
       });
+      // The claim drops codes other attempts requested before the address was proven.
+      expect(OneTimeCode.destroy).toHaveBeenCalledWith({
+        where: { userId: user.id, attemptKey: { [Op.ne]: 'attempt:attempt-a' } },
+        transaction: {},
+      });
+    });
+
+    it("leaves other attempts' codes alone on an account that was already claimed", async () => {
+      plant(codes, emailRow);
+      const user = buildUser({ phone: null, verified: true, emailVerified: true });
+
+      expect((await verifyEmailOTP(user as any, 'abcdef', A)).verified).toBe(true);
+      expect(OneTimeCode.destroy).toHaveBeenCalledTimes(1);
     });
 
     it('returns false for invalid token', async () => {

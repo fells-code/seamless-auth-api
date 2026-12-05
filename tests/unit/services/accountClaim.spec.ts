@@ -1,7 +1,13 @@
+import { Op } from 'sequelize';
 import { describe, expect, it, vi } from 'vitest';
 
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { User } from '../../../src/models/users.js';
-import { claimUnverifiedAccount, withLockedUser } from '../../../src/services/accountClaim.js';
+import {
+  claimUnverifiedAccount,
+  discardOtherAttemptsCodes,
+  withLockedUser,
+} from '../../../src/services/accountClaim.js';
 
 function user(overrides: Record<string, unknown> = {}) {
   return {
@@ -116,5 +122,37 @@ describe('withLockedUser', () => {
 
     expect(account.phone).toBe('+15550100');
     expect(account.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('discardOtherAttemptsCodes', () => {
+  const tx = {} as never;
+  const account = { id: 'user-1' } as never;
+
+  it("keeps only the claiming attempt's codes", async () => {
+    await discardOtherAttemptsCodes(account, { attemptId: 'a' }, tx);
+
+    expect(OneTimeCode.destroy).toHaveBeenCalledWith({
+      where: { userId: 'user-1', attemptKey: { [Op.ne]: 'attempt:a' } },
+      transaction: tx,
+    });
+  });
+
+  it('keys on the session when there is no attempt', async () => {
+    await discardOtherAttemptsCodes(account, { sessionId: 's' }, tx);
+
+    expect(OneTimeCode.destroy).toHaveBeenCalledWith({
+      where: { userId: 'user-1', attemptKey: { [Op.ne]: 'session:s' } },
+      transaction: tx,
+    });
+  });
+
+  it.each([[null], [{}]])('drops every pending code without a scope (%o)', async (scope) => {
+    await discardOtherAttemptsCodes(account, scope, tx);
+
+    expect(OneTimeCode.destroy).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      transaction: tx,
+    });
   });
 });

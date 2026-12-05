@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSystemConfig } from '../../../src/config/getSystemConfig.js';
 import { OAuthIdentity } from '../../../src/models/oauthIdentities.js';
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { User } from '../../../src/models/users.js';
 import {
   buildOAuthAuthorizationUrl,
@@ -1182,6 +1183,10 @@ describe('oauthService', () => {
       phoneVerified: false,
       phoneVerifiedAttemptId: null,
     });
+    expect(OneTimeCode.destroy).toHaveBeenCalledWith({
+      where: { userId: imported.id },
+      transaction: expect.anything(),
+    });
   });
 
   it('leaves an account another request claimed first, deciding from the locked row', async () => {
@@ -1202,6 +1207,7 @@ describe('oauthService', () => {
 
     expect(imported.save).not.toHaveBeenCalled();
     expect(imported).toMatchObject({ phone: '+14155552671', phoneVerified: true });
+    expect(OneTimeCode.destroy).not.toHaveBeenCalled();
   });
 
   it('keeps an unverified phone, such as an imported one, when the account is claimed', async () => {
