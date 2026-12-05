@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSystemConfig } from '../../../src/config/getSystemConfig.js';
@@ -311,6 +312,22 @@ describe('importUsers', () => {
       'rejected',
     ]);
     expect(response.results[1].reason).toBe('duplicate_in_batch');
+  });
+
+  // An unverified number may be attached to several accounts, by anyone, so only a verified
+  // holder can keep an import from giving the number to its owner.
+  it('looks for phone holders among verified numbers only', async () => {
+    mockUsers();
+
+    await importUsers({
+      source: 'csv',
+      dryRun: true,
+      users: [{ email: 'a@example.com', phone: '+1 415 555 2671' }],
+    });
+
+    expect(User.findAll).toHaveBeenCalledWith({
+      where: { phone: { [Op.in]: ['+14155552671'] }, phoneVerified: true },
+    });
   });
 
   it('rejects a phone number held by another account and an invalid one', async () => {
