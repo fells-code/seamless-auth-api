@@ -93,6 +93,24 @@ describe('oauthProviderProblems', () => {
     expect(oauthProviderProblems(provider(), production)).toEqual([]);
   });
 
+  it('refuses a tokenUrl outside the hosts its secret is pinned to', () => {
+    const env = { ...production, GOOGLE_CLIENT_SECRET_HOSTS: 'oauth2.googleapis.com' };
+
+    expect(oauthProviderProblems(provider(), env)).toEqual([
+      'tokenUrl: GOOGLE_CLIENT_SECRET may only be sent to the hosts in GOOGLE_CLIENT_SECRET_HOSTS',
+    ]);
+    expect(
+      oauthProviderProblems(provider({ tokenUrl: 'https://oauth2.googleapis.com/token' }), env),
+    ).toEqual([]);
+  });
+
+  it('leaves an unparseable tokenUrl to the URL checks when the secret is pinned', () => {
+    const env = { GOOGLE_CLIENT_SECRET_HOSTS: 'oauth2.googleapis.com' };
+    expect(oauthProviderProblems(provider({ tokenUrl: 'not a url' }), env)).toEqual([
+      'tokenUrl is not a valid URL',
+    ]);
+  });
+
   it('needs the endpoints of a provider without an issuer', () => {
     expect(oauthProviderProblems(provider({ tokenUrl: undefined }), {})).toEqual([
       'tokenUrl is required unless the provider has an issuer to discover it from',

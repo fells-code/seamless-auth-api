@@ -25,6 +25,7 @@ import {
   calloutRequest,
   calloutUrlProblem,
 } from './calloutTransport.js';
+import { checkSecretHost, secretHostProblem } from './secretHostPins.js';
 
 type EnvSource = Record<string, string | undefined>;
 
@@ -82,7 +83,13 @@ function destinationProblem(
 ): DestinationProblem | null {
   if (settings.kind === 'otlp') {
     const problem = calloutUrlProblem(settings.endpoint, env);
-    return problem ? { problem: `endpoint ${problem}`, failure: 'refused' } : null;
+    if (problem) return { problem: `endpoint ${problem}`, failure: 'refused' };
+    const host = new URL(settings.endpoint).hostname;
+    for (const envName of Object.values(settings.headersFromEnv)) {
+      const pinProblem = secretHostProblem(envName, host, env);
+      if (pinProblem) return { problem: `headersFromEnv: ${pinProblem}`, failure: 'misconfigured' };
+    }
+    return null;
   }
 
   const misconfigured = (problem: string): DestinationProblem => ({
@@ -97,6 +104,12 @@ function destinationProblem(
   }
   if (Boolean(settings.tlsClientCertEnv) !== Boolean(settings.tlsClientKeyEnv)) {
     return misconfigured('tlsClientCertEnv and tlsClientKeyEnv must be set together');
+  }
+
+  // TLS material never goes on the wire as a value, but a pinned name stays with its hosts here too.
+  for (const envName of [settings.tlsCaEnv, settings.tlsClientCertEnv, settings.tlsClientKeyEnv]) {
+    const pinProblem = envName ? secretHostProblem(envName, settings.host, env) : null;
+    if (pinProblem) return misconfigured(pinProblem);
   }
 
   const problem = calloutHostProblem(settings.host, env);
@@ -126,7 +139,15 @@ const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]+$/;
 
 function otlpHeaders(settings: OtlpSinkSettings, env: EnvSource) {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
+  let host: string;
+  try {
+    host = new URL(settings.endpoint).hostname;
+  } catch {
+    throw new CalloutError('refused', 'Audit sink endpoint is not a valid URL');
+  }
   for (const [name, envName] of Object.entries(settings.headersFromEnv)) {
+    const pinProblem = checkSecretHost(envName, host, env);
+    if (pinProblem) throw new SinkMisconfigured(pinProblem);
     const value = secretFromEnv(envName, env);
     if (!HEADER_VALUE.test(value)) throw new SinkMisconfigured(`${envName} is not a header value`);
     headers[name] = value;
