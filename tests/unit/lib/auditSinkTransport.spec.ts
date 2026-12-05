@@ -210,6 +210,34 @@ describe('OTLP', () => {
     expect(received[0].headers['dd-api-key']).toBe('key-1');
   });
 
+  it('sends a header secret only to the hosts it is pinned to', async () => {
+    const settings = otlp({ headersFromEnv: { 'DD-API-KEY': 'DD_AUDIT_SINK_SECRET' } });
+    const pinnedElsewhere = {
+      DD_AUDIT_SINK_SECRET: 'key-1',
+      DD_AUDIT_SINK_SECRET_HOSTS: 'http-intake.logs.example.com',
+    };
+
+    expect(sinkDestinationProblem(settings, pinnedElsewhere)).toBe(
+      'headersFromEnv: DD_AUDIT_SINK_SECRET may only be sent to the hosts in DD_AUDIT_SINK_SECRET_HOSTS',
+    );
+    expect((await sendToSink(settings, chain(1).map(eventRecord), pinnedElsewhere)).failure).toBe(
+      'misconfigured',
+    );
+    expect(received).toHaveLength(0);
+
+    const pinnedHere = { ...pinnedElsewhere, DD_AUDIT_SINK_SECRET_HOSTS: '127.0.0.1' };
+    expect(sinkDestinationProblem(settings, pinnedHere)).toBeNull();
+    expect((await sendToSink(settings, chain(1).map(eventRecord), pinnedHere)).ok).toBe(true);
+  });
+
+  it('refuses an endpoint that is not a URL before reading any header secret', async () => {
+    const settings = otlp({
+      endpoint: 'not a url',
+      headersFromEnv: { 'DD-API-KEY': 'DD_AUDIT_SINK_SECRET' },
+    });
+    expect((await sendToSink(settings, chain(1).map(eventRecord), {})).failure).toBe('refused');
+  });
+
   it('refuses to send when a header env var is missing or empty, rather than send it empty', async () => {
     const settings = otlp({ headersFromEnv: { Authorization: 'OTEL_AUDIT_SINK_SECRET' } });
 

@@ -172,6 +172,28 @@ sinks need API 0.23.1 or later; 0.23.0 refuses them with a 400.
 > pool, so a callout can reuse an open connection a provider request made to a host listed only
 > in `OAUTH_PROVIDER_PRIVATE_HOSTS`.
 
+### Secret host pins
+
+Configuration names the env var a secret lives in, not the secret, but it also names the host the
+secret is sent to: an OAuth provider's `tokenUrl` receives the `clientSecretEnv` value, and an OTLP
+audit sink's endpoint receives every `headersFromEnv` value. Pin each such secret to the hosts it
+belongs to, so that an administrator account cannot send it anywhere else.
+
+| Variable       | Required | Default | Notes                                                                                                                                                                                                                                                                                        |
+| -------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<NAME>_HOSTS` | No       | -       | Comma-separated hosts the secret in `<NAME>` may be sent to, compared without case or a trailing dot. Recommended in production for every `*_CLIENT_SECRET` and every `*_AUDIT_SINK_SECRET` used as an OTLP header. A provider or sink that would send a pinned secret elsewhere is refused. |
+
+```bash
+GOOGLE_CLIENT_SECRET_HOSTS=oauth2.googleapis.com
+DD_AUDIT_SINK_SECRET_HOSTS=http-intake.logs.datadoghq.com
+```
+
+The pin is checked when a provider or sink is written, and again before each token exchange or
+send, including against a token endpoint found by discovery. An unpinned secret is still sent, and
+production logs a warning naming its variable the first time it is used. Syslog TLS settings are
+not pinned: the CA and client certificate are not secret, and the client key never leaves the
+server.
+
 ### Database
 
 Provide **either** a connection string (`DATABASE_URL`, or `DB_URI` as an alias) **or** the

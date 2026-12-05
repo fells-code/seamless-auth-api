@@ -17,6 +17,7 @@ import {
 } from '../lib/oauthProviderPolicy.js';
 import { withOwnerAdminRole } from '../lib/ownerAdmin.js';
 import { allowedRedirect } from '../lib/redirectAllowlist.js';
+import { checkSecretHost } from '../lib/secretHostPins.js';
 import { OAuthIdentity } from '../models/oauthIdentities.js';
 import { UserExternalId } from '../models/userExternalIds.js';
 import { User } from '../models/users.js';
@@ -487,6 +488,12 @@ export async function exchangeOAuthTokens({
   const secretProblem = clientSecretEnvProblem(provider.clientSecretEnv);
   if (secretProblem) {
     throw new OAuthProviderPolicyError(secretProblem);
+  }
+
+  // The token endpoint may come from discovery, so the pin is checked against the URL in use.
+  const pinProblem = checkSecretHost(provider.clientSecretEnv, new URL(provider.tokenUrl).hostname);
+  if (pinProblem) {
+    throw new OAuthProviderPolicyError(pinProblem);
   }
 
   const clientSecret = process.env[provider.clientSecretEnv];

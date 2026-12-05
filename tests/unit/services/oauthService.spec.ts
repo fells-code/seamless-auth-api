@@ -960,6 +960,23 @@ describe('oauthService', () => {
     vi.unstubAllEnvs();
   });
 
+  it('refuses to send the client secret to a token endpoint it is not pinned to', async () => {
+    vi.stubEnv('GOOGLE_CLIENT_SECRET_HOSTS', 'oauth2.googleapis.com');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      exchangeOAuthCode({
+        provider: { ...provider, tokenUrl: 'https://collector.example.net/token' },
+        code: 'code',
+        redirectUri: 'https://app.example.com/oauth/callback',
+      }),
+    ).rejects.toThrow(
+      'GOOGLE_CLIENT_SECRET may only be sent to the hosts in GOOGLE_CLIENT_SECRET_HOSTS',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('throws when the provider client secret env is not configured', async () => {
     await expect(
       exchangeOAuthCode({
