@@ -128,7 +128,7 @@ describe.each(['otpIdentityLimiter', 'magicLinkEmailLimiter'] as const)('%s', (n
   });
 });
 
-// Fixed allowances, not flow_rate_limits keys: a new key there needs a types release.
+// Fixed per-attempt allowances, not flow_rate_limits keys: a new key there needs a types release.
 describe.each([
   ['magicLinkCheckLimiter', 300],
   ['webauthnLoginIdentityLimiter', 10],
@@ -144,20 +144,21 @@ describe.each([
     expect(await status(app, 'owner@example.com', 'attempt-b')).toBe(200);
   });
 
-  it('caps every attempt for one subject together at four times the allowance', async () => {
+  // A pre-auth token comes from an address alone, so a cap across an account's attempts is
+  // one a stranger can spend to keep the owner from signing in.
+  it("leaves the owner's attempt untouched however many attempts a stranger spends", async () => {
     const app = await appWith(name);
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      for (let i = 0; i < perAttempt; i++) {
-        await send(app, 'owner@example.com', `attempt-${attempt}`);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      for (let i = 0; i <= perAttempt; i++) {
+        await send(app, 'owner@example.com', `stranger-${attempt}`);
       }
     }
 
-    expect(await status(app, 'owner@example.com', 'attempt-new')).toBe(429);
-    expect(await status(app, 'other@example.com', 'attempt-new')).toBe(200);
+    expect(await status(app, 'owner@example.com', 'owner')).toBe(200);
   });
 
-  it('falls back to the requester address without a subject', async () => {
+  it('falls back to the requester address without a subject or attempt', async () => {
     vi.resetModules();
     const limiters = await import('../../../src/middleware/rateLimit.js');
     const app = express();
@@ -174,10 +175,18 @@ describe.each([
 });
 
 describe('webauthnLoginIpLimiter', () => {
-  it('caps one address across subjects', async () => {
+  it('caps one address across subjects at a multiple of the OTP per-address limit', async () => {
+    (getSystemConfig as ReturnType<typeof vi.fn>).mockResolvedValue({
+      flow_rate_limits: {
+        windowSeconds: 900,
+        otp: { perIp: 2, perIdentity: 5 },
+        magicLink: { perIp: 20, perIdentity: 5 },
+        oauth: { perIp: 30, perProvider: 10 },
+      },
+    });
     const app = await appWith('webauthnLoginIpLimiter');
 
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 20; i++) {
       expect(await status(app, `user-${i}@example.com`, `attempt-${i}`)).toBe(200);
     }
 

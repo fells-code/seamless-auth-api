@@ -229,28 +229,30 @@ export function sessionExchangeLimiter(req: Request, res: Response, next: NextFu
   return sessionExchangeCachedLimiter(req, res, next);
 }
 
-// Like the exchange limit, fixed here rather than in `flow_rate_limits`. A client polls a magic
-// link every few seconds for as long as the link lives (fifteen minutes), so the per-attempt
-// allowance leaves room for that and the per-subject one for several attempts.
+// Per attempt only, with no cap across one account's attempts. A pre-auth token comes from an
+// address alone, so an account-wide cap is one a stranger can spend to lock the owner out of the
+// sign-in. A client polls a magic link every few seconds for as long as the link lives (fifteen
+// minutes); a passkey sign-in starts and finishes once, with retries for a cancelled prompt.
 const MAGIC_LINK_CHECKS_PER_WINDOW_PER_ATTEMPT = 300;
-// A passkey sign-in starts and finishes once per attempt, with retries for a cancelled prompt.
 const WEBAUTHN_LOGINS_PER_WINDOW_PER_ATTEMPT = 10;
-const WEBAUTHN_LOGINS_PER_WINDOW_PER_ADDRESS = 60;
+// What bounds a caller minting fresh attempts. A multiple of the configured OTP per-address
+// limit, so a deployment that raised that for a carrier NAT raises this with it.
+export const WEBAUTHN_ADDRESS_MULTIPLIER = 10;
 
 function getSubjectOrAddressKey(req: Request) {
   return subjectKey(req) ?? `ip:${clientAddressKey(req)}`;
 }
 
-const magicLinkCheckCachedLimiter = createIdentityLimiter(
+const magicLinkCheckCachedLimiter = createFlowLimiter(
   () => MAGIC_LINK_CHECKS_PER_WINDOW_PER_ATTEMPT,
-  getSubjectOrAddressKey,
+  withAttempt(getSubjectOrAddressKey),
 );
 const webauthnLoginIpCachedLimiter = createFlowLimiter(
-  () => WEBAUTHN_LOGINS_PER_WINDOW_PER_ADDRESS,
+  (limits) => limits.otp.perIp * WEBAUTHN_ADDRESS_MULTIPLIER,
 );
-const webauthnLoginIdentityCachedLimiter = createIdentityLimiter(
+const webauthnLoginIdentityCachedLimiter = createFlowLimiter(
   () => WEBAUTHN_LOGINS_PER_WINDOW_PER_ATTEMPT,
-  getSubjectOrAddressKey,
+  withAttempt(getSubjectOrAddressKey),
 );
 
 export function magicLinkCheckLimiter(req: Request, res: Response, next: NextFunction) {
