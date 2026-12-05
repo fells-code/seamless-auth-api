@@ -1014,6 +1014,26 @@ The event is written server side and never reflected to the caller. The refusal 
 the same `401 { "error": "unauthorized" }` whether or not a row is written, so the decoy
 rules above are untouched.
 
+## Version and route map
+
+`GET /health/version` and `/.well-known/seamless-adapter.json` answer without
+credentials in every mode, and both name the running release. This is accepted
+(decided 2026-12-04,
+[#601](https://github.com/fells-code/seamless-auth-api/issues/601)).
+
+The adapter manifest has to stay public: server adapters fetch it before they hold
+any credential, to learn which routes to proxy and with which token. Its route map
+already narrows the release to a range, so hiding `/health/version` alone would not
+hide the version, and the operator checklist reads `/health/version` on a fresh
+deployment to confirm which release is running. The source and the security
+advisories are public, so the version tells a reader which published fixes a
+deployment has, and nothing about its configuration or data.
+
+What keeps an older release safe is upgrading it, not hiding its number. A
+deployment that does not want either endpoint reachable from the internet can block
+`/health/version` at its reverse proxy and serve the manifest only to its own server
+adapters.
+
 ## Static analysis triage
 
 **Posture: gated on a zero baseline, deliberately.** CodeQL runs on every pull request,

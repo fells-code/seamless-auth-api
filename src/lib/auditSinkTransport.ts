@@ -19,6 +19,7 @@ import { AUDIT_SINK_SECRET_ENV_PATTERN } from '@seamless-auth/types';
 import { type ExportedAuthEvent, exportLine } from '../services/auditExport.js';
 import { authEventOutcome } from './authEventCategories.js';
 import {
+  assertCalloutAddress,
   CalloutError,
   calloutHostProblem,
   calloutLookup,
@@ -253,7 +254,7 @@ function tlsMaterial(settings: SyslogSinkSettings, env: EnvSource) {
  * Writes every frame on one connection, ends it, and resolves once the collector closes its
  * side. Syslog has no acknowledgement, so that is as much as a sender can know.
  */
-function writeSyslog(
+async function writeSyslog(
   settings: SyslogSinkSettings,
   payload: string,
   env: EnvSource,
@@ -261,17 +262,11 @@ function writeSyslog(
 ): Promise<void> {
   const destination = destinationProblem(settings, env);
   if (destination) {
-    return Promise.reject(
-      new CalloutError(destination.failure, `Audit sink ${destination.problem}`),
-    );
+    throw new CalloutError(destination.failure, `Audit sink ${destination.problem}`);
   }
 
-  let material: ReturnType<typeof tlsMaterial>;
-  try {
-    material = tlsMaterial(settings, env);
-  } catch (error) {
-    return Promise.reject(error);
-  }
+  const material = tlsMaterial(settings, env);
+  await assertCalloutAddress(settings.host, settings.port, env);
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -285,7 +280,7 @@ function writeSyslog(
     };
 
     const send = () => socket.end(payload);
-    const lookup = calloutLookup(env);
+    const lookup = calloutLookup(env, settings.port);
     const socket: Socket =
       settings.transport === 'tls'
         ? tlsConnect(
