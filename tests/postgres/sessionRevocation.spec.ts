@@ -2,7 +2,10 @@ import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { getSequelize, initializeModels } from '../../src/models/index.js';
-import { revokeAllSessionsForUsers } from '../../src/services/sessionRevocation.js';
+import {
+  revokeAllSessionsForUsers,
+  revokeOtherSessions,
+} from '../../src/services/sessionRevocation.js';
 import { claimSessionRotation, validateSessionRecord } from '../../src/services/sessionService.js';
 
 type Models = Awaited<ReturnType<typeof initializeModels>>;
@@ -79,6 +82,44 @@ describe('revoking every session for a user', () => {
     const [replacement] = await Promise.all([
       createSession(userId),
       revokeAllSessionsForUsers(userId, 'user_logout_all'),
+    ]);
+    const claimed = await claimSessionRotation(current, replacement.id);
+
+    expect(claimed).toBe(false);
+    expect(await validateSessionRecord(current.id)).toBeNull();
+  });
+});
+
+describe('revoking every session but the caller', () => {
+  it('ends the other heads and keeps the caller, its history and other users', async () => {
+    const userId = await createUser();
+    const other = await createUser();
+    const caller = await createSession(userId);
+    const callerNext = await createSession(userId);
+    await claimSessionRotation(caller, callerNext.id);
+    const elsewhere = await createSession(userId);
+    const untouched = await createSession(other);
+
+    const revoked = await revokeOtherSessions(userId, callerNext.id, 'credential_deleted');
+
+    expect(revoked).toBe(1);
+    await elsewhere.reload();
+    expect(elsewhere.revokedReason).toBe('credential_deleted');
+    expect(await validateSessionRecord(callerNext.id)).not.toBeNull();
+    await caller.reload();
+    expect(caller.revokedAt).toBeNull();
+    await untouched.reload();
+    expect(untouched.revokedAt).toBeNull();
+  });
+
+  it('leaves a rotation that races it unable to claim its session', async () => {
+    const userId = await createUser();
+    const keep = await createSession(userId);
+    const current = await createSession(userId);
+
+    const [replacement] = await Promise.all([
+      createSession(userId),
+      revokeOtherSessions(userId, keep.id, 'credential_deleted'),
     ]);
     const claimed = await claimSessionRotation(current, replacement.id);
 

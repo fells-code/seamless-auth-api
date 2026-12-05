@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { Session } from '../../../src/models/sessions.js';
@@ -5,6 +6,7 @@ import { User } from '../../../src/models/users.js';
 import {
   isRevokedByCutoff,
   revokeAllSessionsForUsers,
+  revokeOtherSessions,
 } from '../../../src/services/sessionRevocation.js';
 
 describe('revokeAllSessionsForUsers', () => {
@@ -46,6 +48,38 @@ describe('revokeAllSessionsForUsers', () => {
       where: { userId: ['user-1', 'user-2'], revokedAt: null },
       transaction,
     });
+  });
+});
+
+describe('revokeOtherSessions', () => {
+  it('revokes the other chain heads and keeps the named session', async () => {
+    (Session.update as any).mockResolvedValueOnce([2]).mockResolvedValueOnce([0]);
+
+    const revoked = await revokeOtherSessions('user-1', 'session-1', 'credential_deleted');
+
+    expect(revoked).toBe(2);
+    expect(Session.update).toHaveBeenCalledTimes(2);
+    expect(Session.update).toHaveBeenCalledWith(
+      { revokedAt: expect.any(Date), revokedReason: 'credential_deleted' },
+      {
+        where: {
+          userId: 'user-1',
+          id: { [Op.ne]: 'session-1' },
+          revokedAt: null,
+          replacedBySessionId: null,
+          parentSessionId: null,
+        },
+      },
+    );
+  });
+
+  it('stops after a bounded number of passes', async () => {
+    (Session.update as any).mockResolvedValue([1]);
+
+    const revoked = await revokeOtherSessions('user-1', 'session-1', 'credential_deleted');
+
+    expect(revoked).toBe(3);
+    expect(Session.update).toHaveBeenCalledTimes(3);
   });
 });
 

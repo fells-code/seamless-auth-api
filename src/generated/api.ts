@@ -34704,7 +34704,7 @@ export interface paths {
     };
     /**
      * Delete credential
-     * @description Needs a fresh step-up.
+     * @description Needs a fresh step-up. Signs out every other session on the account, keeping the one that made the request, since a removed passkey is often a lost device.
      */
     delete: {
       parameters: {

@@ -4,13 +4,15 @@
  * See LICENSE file in the project root for full license information
  */
 
-import type { Transaction } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 
 import { Session } from '../models/sessions.js';
 import { User } from '../models/users.js';
 
 /** What a session exchanged from another records when that parent ends (ADR 0003, X4). */
 export const PARENT_SESSION_ENDED = 'parent_session_ended';
+
+const MAX_REVOKE_PASSES = 3;
 
 /**
  * Ends every session the given users hold, including one a refresh is creating right now.
@@ -41,6 +43,43 @@ export async function revokeAllSessionsForUsers(
   );
 
   return revoked;
+}
+
+/**
+ * Ends every sign-in the user holds except the one `keepSessionId` belongs to.
+ *
+ * Only chain heads are revoked, and exchanged sessions are left to end with their parent. A
+ * rotation inserts its replacement before claiming the row it replaces, so a replacement the
+ * first pass's snapshot missed is the head by the time the next pass runs. Passes repeat
+ * until one finds nothing left, bounded so a client refreshing in a loop cannot hold this
+ * open.
+ */
+export async function revokeOtherSessions(
+  userId: string,
+  keepSessionId: string,
+  reason: string,
+): Promise<number> {
+  let total = 0;
+
+  for (let pass = 0; pass < MAX_REVOKE_PASSES; pass++) {
+    const [revoked] = await Session.update(
+      { revokedAt: new Date(), revokedReason: reason },
+      {
+        where: {
+          userId,
+          id: { [Op.ne]: keepSessionId },
+          revokedAt: null,
+          replacedBySessionId: null,
+          parentSessionId: null,
+        },
+      },
+    );
+
+    total += revoked;
+    if (revoked === 0) break;
+  }
+
+  return total;
 }
 
 /**

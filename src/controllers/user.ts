@@ -13,10 +13,14 @@ import { refuseLastAdminChange, wouldLeaveNoAdmin } from '../services/adminConti
 import { serializeCredential } from '../services/apiResponseSerializers.js';
 import { AuthEventService } from '../services/authEventService.js';
 import { listOrganizationsForUser } from '../services/organizationService.js';
+import { revokeOtherSessions } from '../services/sessionRevocation.js';
+import { revokeOrphanedChildSessions } from '../services/sessionService.js';
 import { AuthenticatedRequest } from '../types/types.js';
 import getLogger from '../utils/logger.js';
 
 const logger = getLogger('user');
+
+export const CREDENTIAL_DELETED_REASON = 'credential_deleted';
 
 export const getUser = async (req: Request, res: Response) => {
   logger.debug('Retrieving user');
@@ -217,11 +221,20 @@ export const deleteCredential = async (req: Request, res: Response) => {
 
     await cred.destroy();
 
+    // A passkey is removed most often because its device is gone, and a session signed in
+    // from that device would otherwise outlive it. The caller's own session just stepped up.
+    const revokedSessions = await revokeOtherSessions(
+      authUser.id,
+      authReq.sessionId,
+      CREDENTIAL_DELETED_REASON,
+    );
+    await revokeOrphanedChildSessions({ userId: authUser.id, parentSessionId: null });
+
     await AuthEventService.log({
       userId: authUser.id,
       type: 'credentials_deleted',
       req,
-      metadata: { credential: 'passkey', credentialId: cred.id },
+      metadata: { credential: 'passkey', credentialId: cred.id, revokedSessions },
     });
 
     return res.json({ message: 'Credential deleted' });
