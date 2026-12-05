@@ -955,6 +955,39 @@ describe('OAuth routes', () => {
       );
     });
 
+    it('refuses a revoked account that matches by email, before claiming or linking', async () => {
+      const user = buildUser({ id: 'user-1', phone: null, verified: false, revoked: true });
+      (User.findOne as any).mockResolvedValue(user);
+
+      const res = await finishGoogleSignIn();
+
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: 'login_method_disabled' });
+      expect(OAuthIdentity.findOrCreate).not.toHaveBeenCalled();
+      expect(user.update).not.toHaveBeenCalled();
+      expect(Session.create).not.toHaveBeenCalled();
+      expect(AuthEventService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'oauth_login_failed',
+          userId: 'user-1',
+          metadata: expect.objectContaining({ reason: 'account_revoked' }),
+        }),
+      );
+    });
+
+    it('refuses a revoked account whose identity is already linked', async () => {
+      (OAuthIdentity.findOne as any).mockResolvedValue({ userId: 'user-1' });
+      (User.findByPk as any).mockResolvedValue(
+        buildUser({ id: 'user-1', phone: null, revoked: true }),
+      );
+
+      const res = await finishGoogleSignIn();
+
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: 'login_method_disabled' });
+      expect(Session.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a returning user whose identity is already linked', async () => {
       (OAuthIdentity.findOne as any).mockResolvedValue({ userId: 'user-1' });
       (User.findByPk as any).mockResolvedValue(buildUser({ id: 'user-1', phone: null }));

@@ -228,3 +228,39 @@ const sessionExchangeCachedLimiter = createFlowLimiter(
 export function sessionExchangeLimiter(req: Request, res: Response, next: NextFunction) {
   return sessionExchangeCachedLimiter(req, res, next);
 }
+
+// Like the exchange limit, fixed here rather than in `flow_rate_limits`. A client polls a magic
+// link every few seconds for as long as the link lives (fifteen minutes), so the per-attempt
+// allowance leaves room for that and the per-subject one for several attempts.
+const MAGIC_LINK_CHECKS_PER_WINDOW_PER_ATTEMPT = 300;
+// A passkey sign-in starts and finishes once per attempt, with retries for a cancelled prompt.
+const WEBAUTHN_LOGINS_PER_WINDOW_PER_ATTEMPT = 10;
+const WEBAUTHN_LOGINS_PER_WINDOW_PER_ADDRESS = 60;
+
+function getSubjectOrAddressKey(req: Request) {
+  return subjectKey(req) ?? `ip:${clientAddressKey(req)}`;
+}
+
+const magicLinkCheckCachedLimiter = createIdentityLimiter(
+  () => MAGIC_LINK_CHECKS_PER_WINDOW_PER_ATTEMPT,
+  getSubjectOrAddressKey,
+);
+const webauthnLoginIpCachedLimiter = createFlowLimiter(
+  () => WEBAUTHN_LOGINS_PER_WINDOW_PER_ADDRESS,
+);
+const webauthnLoginIdentityCachedLimiter = createIdentityLimiter(
+  () => WEBAUTHN_LOGINS_PER_WINDOW_PER_ATTEMPT,
+  getSubjectOrAddressKey,
+);
+
+export function magicLinkCheckLimiter(req: Request, res: Response, next: NextFunction) {
+  return magicLinkCheckCachedLimiter(req, res, next);
+}
+
+export function webauthnLoginIpLimiter(req: Request, res: Response, next: NextFunction) {
+  return webauthnLoginIpCachedLimiter(req, res, next);
+}
+
+export function webauthnLoginIdentityLimiter(req: Request, res: Response, next: NextFunction) {
+  return webauthnLoginIdentityCachedLimiter(req, res, next);
+}

@@ -13,7 +13,14 @@ type IdentityLimiter = (req: Request, res: Response, next: NextFunction) => unkn
  * Mounts one identity limiter behind a stand-in for bearer auth, which is what sets the
  * user and the attempt on a real ephemeral route before route middleware runs.
  */
-async function appWith(name: 'otpIdentityLimiter' | 'magicLinkEmailLimiter') {
+async function appWith(
+  name:
+    | 'otpIdentityLimiter'
+    | 'magicLinkEmailLimiter'
+    | 'magicLinkCheckLimiter'
+    | 'webauthnLoginIdentityLimiter'
+    | 'webauthnLoginIpLimiter',
+) {
   vi.resetModules();
   const limiters = await import('../../../src/middleware/rateLimit.js');
   const limiter = limiters[name] as IdentityLimiter;
@@ -118,5 +125,62 @@ describe.each(['otpIdentityLimiter', 'magicLinkEmailLimiter'] as const)('%s', (n
 
     expect(await status(app, 'owner@example.com')).toBe(429);
     expect(await status(app, 'owner@example.com', 'owner')).toBe(200);
+  });
+});
+
+// Fixed allowances, not flow_rate_limits keys: a new key there needs a types release.
+describe.each([
+  ['magicLinkCheckLimiter', 300],
+  ['webauthnLoginIdentityLimiter', 10],
+] as const)('%s', (name, perAttempt) => {
+  it('refuses an attempt past its allowance and leaves another attempt its own', async () => {
+    const app = await appWith(name);
+
+    for (let i = 0; i < perAttempt; i++) {
+      expect(await status(app, 'owner@example.com', 'attempt-a')).toBe(200);
+    }
+
+    expect(await status(app, 'owner@example.com', 'attempt-a')).toBe(429);
+    expect(await status(app, 'owner@example.com', 'attempt-b')).toBe(200);
+  });
+
+  it('caps every attempt for one subject together at four times the allowance', async () => {
+    const app = await appWith(name);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      for (let i = 0; i < perAttempt; i++) {
+        await send(app, 'owner@example.com', `attempt-${attempt}`);
+      }
+    }
+
+    expect(await status(app, 'owner@example.com', 'attempt-new')).toBe(429);
+    expect(await status(app, 'other@example.com', 'attempt-new')).toBe(200);
+  });
+
+  it('falls back to the requester address without a subject', async () => {
+    vi.resetModules();
+    const limiters = await import('../../../src/middleware/rateLimit.js');
+    const app = express();
+    app.post('/flow', limiters[name] as IdentityLimiter, (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+
+    for (let i = 0; i < perAttempt; i++) {
+      await request(app).post('/flow');
+    }
+
+    expect((await request(app).post('/flow')).status).toBe(429);
+  });
+});
+
+describe('webauthnLoginIpLimiter', () => {
+  it('caps one address across subjects', async () => {
+    const app = await appWith('webauthnLoginIpLimiter');
+
+    for (let i = 0; i < 60; i++) {
+      expect(await status(app, `user-${i}@example.com`, `attempt-${i}`)).toBe(200);
+    }
+
+    expect(await status(app, 'another@example.com', 'attempt-x')).toBe(429);
   });
 });
