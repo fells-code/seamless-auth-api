@@ -91,6 +91,17 @@ describe('calloutUrlProblem', () => {
     },
   );
 
+  it('refuses the issuer host with several trailing dots', () => {
+    expect(calloutUrlProblem('https://auth.example.com../hooks', production)).toBe(
+      'must not point at this server',
+    );
+  });
+
+  it('matches a listed private host written with a trailing dot', () => {
+    const env = { ...production, [CALLOUT_PRIVATE_HOSTS_ENV]: '10.0.0.5.' };
+    expect(calloutUrlProblem('https://10.0.0.5/hook', env)).toBeNull();
+  });
+
   it('refuses a missing host', () => {
     expect(calloutHostProblem('', production)).toBe('has no host');
   });
@@ -171,9 +182,9 @@ describe('calloutLookup', () => {
   });
 
   it('admits a name when the issuer does not resolve or is not set', async () => {
-    const unresolvable = { NODE_ENV: 'development', ISSUER: 'http://does-not-exist.invalid:5312' };
-    expect((await resolve('localhost', unresolvable, false, 5312)).error).toBeNull();
-    expect((await resolve('localhost', { NODE_ENV: 'development' }, false, 5312)).error).toBeNull();
+    const unresolvable = { NODE_ENV: 'development', ISSUER: 'http://does-not-exist.invalid:5313' };
+    expect((await resolve('localhost', unresolvable, false, 5313)).error).toBeNull();
+    expect((await resolve('localhost', { NODE_ENV: 'development' }, false, 5313)).error).toBeNull();
   });
 
   it('passes a DNS failure through', async () => {
@@ -193,6 +204,18 @@ describe('assertCalloutAddress', () => {
       await expect(assertCalloutAddress(host, 5312, issuer)).rejects.toBeInstanceOf(CalloutError);
     },
   );
+
+  it('treats loopback as one address when the issuer is on loopback', async () => {
+    await expect(assertCalloutAddress('127.0.0.2', 5312, issuer)).rejects.toBeInstanceOf(
+      CalloutError,
+    );
+  });
+
+  it('refuses loopback on the port this process listens on, whatever the issuer', async () => {
+    const elsewhere = { NODE_ENV: 'development', ISSUER: 'https://auth.example.com', PORT: '7000' };
+    await expect(assertCalloutAddress('::1', 7000, elsewhere)).rejects.toBeInstanceOf(CalloutError);
+    await expect(assertCalloutAddress('::1', 7001, elsewhere)).resolves.toBeUndefined();
+  });
 
   it('admits the issuer address on another port', async () => {
     await expect(assertCalloutAddress('127.0.0.1', 4000, issuer)).resolves.toBeUndefined();

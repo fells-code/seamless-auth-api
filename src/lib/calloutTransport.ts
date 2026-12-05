@@ -48,7 +48,7 @@ function isProduction(env: EnvSource) {
 function bare(hostname: string) {
   return hostname
     .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '')
+    .replace(/\.+$/, '')
     .toLowerCase();
 }
 
@@ -56,7 +56,7 @@ function privateHostsAllowed(env: EnvSource) {
   return new Set(
     (env[CALLOUT_PRIVATE_HOSTS_ENV] ?? '')
       .split(',')
-      .map((host) => host.trim().toLowerCase())
+      .map((host) => bare(host.trim()))
       .filter(Boolean),
   );
 }
@@ -87,38 +87,49 @@ function issuerTarget(env: EnvSource): { host: string; port: number } | null {
   }
 }
 
-async function issuerAddresses(host: string): Promise<BlockList> {
-  const own = new BlockList();
-  let addresses: string[] = [host];
-  if (!isIP(unmapIPv4(host))) {
-    try {
-      addresses = (await lookup(host, { all: true, verbatim: true })).map((entry) => entry.address);
-    } catch {
-      addresses = [];
-    }
+async function issuerAddresses(host: string): Promise<string[]> {
+  if (isIP(unmapIPv4(host))) return [unmapIPv4(host)];
+  try {
+    return (await lookup(host, { all: true, verbatim: true })).map((entry) =>
+      unmapIPv4(entry.address),
+    );
+  } catch {
+    return [];
   }
-  for (const address of addresses) {
-    const plain = unmapIPv4(address);
-    own.addAddress(plain, isIP(plain) === 4 ? 'ipv4' : 'ipv6');
-  }
-  return own;
+}
+
+const loopback = new BlockList();
+loopback.addSubnet('127.0.0.0', 8, 'ipv4');
+loopback.addAddress('::1', 'ipv6');
+
+function listenPort(env: EnvSource) {
+  return Number(env.PORT) || 5312;
 }
 
 /**
  * Whether connecting to these addresses would reach the API itself, under another name than
- * `ISSUER`'s. Only private and loopback addresses are compared: public ones are shared by
- * unrelated sites behind the same edge network or load balancer, so a match there says nothing.
- * Without a port, any port matches.
+ * `ISSUER`'s: loopback on the port this process listens on, or a private or loopback address
+ * `ISSUER` resolves to, on its port (any port when none is given). Loopback counts as one
+ * address, since this process answers on all of it. Public addresses are not compared: they are
+ * shared by unrelated sites behind the same edge network or load balancer, so a match says nothing.
  */
 async function reachesIssuer(addresses: string[], port: number | undefined, env: EnvSource) {
-  const issuer = issuerTarget(env);
-  if (!issuer || (port !== undefined && port !== issuer.port)) return false;
-
   const internal = addresses.filter((address) => inList(nonPublic, address));
   if (internal.length === 0) return false;
 
-  const own = await issuerAddresses(issuer.host);
-  return internal.some((address) => inList(own, address));
+  const onLoopback = internal.some((address) => inList(loopback, address));
+  if (onLoopback && port === listenPort(env)) return true;
+
+  const issuer = issuerTarget(env);
+  if (!issuer || (port !== undefined && port !== issuer.port)) return false;
+
+  const own = new BlockList();
+  let issuerOnLoopback = false;
+  for (const address of await issuerAddresses(issuer.host)) {
+    own.addAddress(address, isIP(address) === 4 ? 'ipv4' : 'ipv6');
+    issuerOnLoopback ||= inList(loopback, address);
+  }
+  return (onLoopback && issuerOnLoopback) || internal.some((address) => inList(own, address));
 }
 
 const POINTS_AT_THIS_SERVER = 'must not point at this server';
@@ -184,28 +195,29 @@ export function calloutLookup(env: EnvSource = process.env, port?: number): Look
           ? 4
           : 0;
 
-    lookup(hostname, { all: true, verbatim: true, family }).then(
-      async (addresses) => {
-        const allowed = hostMayBePrivate(hostname, env);
-        if (
-          addresses.length === 0 ||
-          addresses.some((entry) => !addressAllowed(entry.address, allowed))
-        ) {
-          callback(new CalloutError('refused', `${hostname} resolves to a refused address`), []);
-          return;
-        }
+    const checked = async () => {
+      const addresses = await lookup(hostname, { all: true, verbatim: true, family });
+      const allowed = hostMayBePrivate(hostname, env);
+      if (
+        addresses.length === 0 ||
+        addresses.some((entry) => !addressAllowed(entry.address, allowed))
+      ) {
+        throw new CalloutError('refused', `${hostname} resolves to a refused address`);
+      }
+      if (
+        await reachesIssuer(
+          addresses.map((entry) => entry.address),
+          port,
+          env,
+        )
+      ) {
+        throw new CalloutError('refused', `Callout ${POINTS_AT_THIS_SERVER}`);
+      }
+      return addresses;
+    };
 
-        if (
-          await reachesIssuer(
-            addresses.map((entry) => entry.address),
-            port,
-            env,
-          )
-        ) {
-          callback(new CalloutError('refused', `Callout ${POINTS_AT_THIS_SERVER}`), []);
-          return;
-        }
-
+    checked().then(
+      (addresses) => {
         if (options.all) {
           callback(null, addresses);
         } else {
