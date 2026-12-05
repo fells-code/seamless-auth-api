@@ -120,3 +120,39 @@ describe.each(['otpIdentityLimiter', 'magicLinkEmailLimiter'] as const)('%s', (n
     expect(await status(app, 'owner@example.com', 'owner')).toBe(200);
   });
 });
+
+describe('otpPhoneTargetLimiter', () => {
+  async function phoneApp() {
+    vi.resetModules();
+    const { otpPhoneTargetLimiter } = await import('../../../src/middleware/rateLimit.js');
+    const app = express();
+    app.use(express.json());
+    app.post('/phone', otpPhoneTargetLimiter as IdentityLimiter, (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+    return app as Application;
+  }
+
+  // Each account has its own allowance, so the number itself is what bounds codes sent to it.
+  it('caps codes sent to one number however it is written, and leaves other numbers alone', async () => {
+    const app = await phoneApp();
+
+    for (let i = 0; i < 20; i++) {
+      const phone = i % 2 ? '+14155552671' : '+1 (415) 555-2671';
+      expect((await request(app).post('/phone').send({ phone })).status).toBe(200);
+    }
+
+    expect((await request(app).post('/phone').send({ phone: '+14155552671' })).status).toBe(429);
+    expect((await request(app).post('/phone').send({ phone: '+14155552672' })).status).toBe(200);
+  });
+
+  it('falls back to the requester address without a usable number', async () => {
+    const app = await phoneApp();
+
+    for (let i = 0; i < 20; i++) {
+      await request(app).post('/phone').send({ phone: 'not-a-phone' });
+    }
+
+    expect((await request(app).post('/phone').send({})).status).toBe(429);
+  });
+});

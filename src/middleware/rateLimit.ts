@@ -10,6 +10,7 @@ import rateLimit, { ipKeyGenerator, RateLimitRequestHandler } from 'express-rate
 
 import { getSystemConfig } from '../config/getSystemConfig.js';
 import { AuthenticatedRequest } from '../types/types.js';
+import { normalizePhoneNumber } from '../utils/utils.js';
 import { rateLimitsDisabled } from './rateLimitsDisabled.js';
 import { TOO_MANY_REQUESTS_BODY } from './tooManyRequests.js';
 
@@ -227,4 +228,22 @@ const sessionExchangeCachedLimiter = createFlowLimiter(
 
 export function sessionExchangeLimiter(req: Request, res: Response, next: NextFunction) {
   return sessionExchangeCachedLimiter(req, res, next);
+}
+
+// Keyed on the number a code is sent to. Each account and attempt has its own allowance, so
+// without this many accounts could each send codes to one stranger's phone.
+function getTargetPhoneKey(req: Request) {
+  const body = req.body as { phone?: unknown } | undefined;
+  const phone = typeof body?.phone === 'string' ? normalizePhoneNumber(body.phone) : null;
+
+  return phone ? `phone:${phone}` : `ip:${clientAddressKey(req)}`;
+}
+
+const otpPhoneTargetCachedLimiter = createFlowLimiter(
+  (limits) => limits.otp.perIdentity * IDENTIFIER_ATTEMPT_MULTIPLIER,
+  getTargetPhoneKey,
+);
+
+export function otpPhoneTargetLimiter(req: Request, res: Response, next: NextFunction) {
+  return otpPhoneTargetCachedLimiter(req, res, next);
 }

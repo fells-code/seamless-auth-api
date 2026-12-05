@@ -6,7 +6,11 @@
 
 import { register, registerPhone, verifyRegisteredPhone } from '../controllers/registration.js';
 import { createRouter } from '../lib/createRouter.js';
-import { otpIdentityLimiter, otpIpLimiter } from '../middleware/rateLimit.js';
+import {
+  otpIdentityLimiter,
+  otpIpLimiter,
+  otpPhoneTargetLimiter,
+} from '../middleware/rateLimit.js';
 import { requireFactorEnrollmentProof } from '../middleware/requireFactorEnrollmentProof.js';
 import { ErrorSchema } from '../schemas/generic.responses.js';
 import { VerifyOTPRequestSchema } from '../schemas/otp.requests.js';
@@ -56,7 +60,12 @@ registrationRouter.post(
       'say which numbers are registered. A number another account has verified is refused at ' +
       'verification with 409.',
     tags: ['Registration'],
-    middleware: [requireFactorEnrollmentProof, otpIpLimiter, otpIdentityLimiter],
+    middleware: [
+      requireFactorEnrollmentProof,
+      otpIpLimiter,
+      otpIdentityLimiter,
+      otpPhoneTargetLimiter,
+    ],
 
     schemas: {
       body: RegisterPhoneRequestSchema,
