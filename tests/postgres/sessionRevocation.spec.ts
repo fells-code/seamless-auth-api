@@ -127,3 +127,23 @@ describe('revoking every session but the caller', () => {
     expect(await validateSessionRecord(current.id)).toBeNull();
   });
 });
+
+describe('revoking every session but an exchanged caller', () => {
+  it('keeps the rotated head of the parent sign-in and its child', async () => {
+    const userId = await createUser();
+    const parent = await createSession(userId);
+    const child = await createSession(userId);
+    await child.update({ parentSessionId: parent.id });
+    const parentNext = await createSession(userId);
+    await claimSessionRotation(parent, parentNext.id);
+    const elsewhere = await createSession(userId);
+
+    const revoked = await revokeOtherSessions(userId, child.id, 'credential_deleted');
+
+    expect(revoked).toBe(1);
+    await elsewhere.reload();
+    expect(elsewhere.revokedAt).not.toBeNull();
+    expect(await validateSessionRecord(parentNext.id)).not.toBeNull();
+    expect(await validateSessionRecord(child.id)).not.toBeNull();
+  });
+});

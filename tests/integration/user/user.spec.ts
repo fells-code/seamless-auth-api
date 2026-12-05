@@ -205,7 +205,7 @@ describe('DELETE /users/credentials', () => {
 
     (Credential.findOne as any).mockResolvedValue(cred);
     (Credential.count as any).mockResolvedValue(2);
-    (Session.update as any).mockResolvedValueOnce([2]).mockResolvedValueOnce([0]);
+    (Session.update as any).mockResolvedValueOnce([2]).mockResolvedValue([0]);
 
     const res = await request(app).delete('/users/credentials').send({ id: 'cred-1' });
 
@@ -263,6 +263,18 @@ describe('DELETE /users/credentials', () => {
     const res = await request(app).delete('/users/credentials').send({ id: 'bad' });
 
     expect(res.status).toBe(404);
+  });
+
+  it('keeps the passkey when the sessions cannot be revoked', async () => {
+    const cred = buildCredential();
+    (Credential.findOne as any).mockResolvedValue(cred);
+    (Credential.count as any).mockResolvedValue(2);
+    (Session.update as any).mockRejectedValue(new Error('boom'));
+
+    const res = await request(app).delete('/users/credentials').send({ id: 'cred-1' });
+
+    expect(res.status).toBe(500);
+    expect(cred.destroy).not.toHaveBeenCalled();
   });
 
   it('returns 500 when destroy fails', async () => {

@@ -219,16 +219,17 @@ export const deleteCredential = async (req: Request, res: Response) => {
       });
     }
 
-    await cred.destroy();
-
     // A passkey is removed most often because its device is gone, and a session signed in
     // from that device would otherwise outlive it. The caller's own session just stepped up.
+    // Revoked before the delete, so a failure leaves the passkey for a retry to remove.
     const revokedSessions = await revokeOtherSessions(
       authUser.id,
       authReq.sessionId,
       CREDENTIAL_DELETED_REASON,
     );
     await revokeOrphanedChildSessions({ userId: authUser.id, parentSessionId: null });
+
+    await cred.destroy();
 
     await AuthEventService.log({
       userId: authUser.id,

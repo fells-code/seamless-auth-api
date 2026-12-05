@@ -52,7 +52,17 @@ describe('revokeAllSessionsForUsers', () => {
 });
 
 describe('revokeOtherSessions', () => {
-  it('revokes the other chain heads and keeps the named session', async () => {
+  const where = (keep: string) => ({
+    where: {
+      userId: 'user-1',
+      id: { [Op.ne]: keep },
+      revokedAt: null,
+      replacedBySessionId: null,
+      parentSessionId: null,
+    },
+  });
+
+  it('revokes the other chain heads, keeps the caller and runs a second pass', async () => {
     (Session.update as any).mockResolvedValueOnce([2]).mockResolvedValueOnce([0]);
 
     const revoked = await revokeOtherSessions('user-1', 'session-1', 'credential_deleted');
@@ -61,16 +71,21 @@ describe('revokeOtherSessions', () => {
     expect(Session.update).toHaveBeenCalledTimes(2);
     expect(Session.update).toHaveBeenCalledWith(
       { revokedAt: expect.any(Date), revokedReason: 'credential_deleted' },
-      {
-        where: {
-          userId: 'user-1',
-          id: { [Op.ne]: 'session-1' },
-          revokedAt: null,
-          replacedBySessionId: null,
-          parentSessionId: null,
-        },
-      },
+      where('session-1'),
     );
+  });
+
+  // A pass that raced a rotation can find nothing, while the replacement it missed is live.
+  it('runs a second pass even when the first revokes nothing', async () => {
+    (Session.update as any)
+      .mockResolvedValueOnce([0])
+      .mockResolvedValueOnce([1])
+      .mockResolvedValueOnce([0]);
+
+    const revoked = await revokeOtherSessions('user-1', 'session-1', 'credential_deleted');
+
+    expect(revoked).toBe(1);
+    expect(Session.update).toHaveBeenCalledTimes(3);
   });
 
   it('stops after a bounded number of passes', async () => {
@@ -78,8 +93,31 @@ describe('revokeOtherSessions', () => {
 
     const revoked = await revokeOtherSessions('user-1', 'session-1', 'credential_deleted');
 
-    expect(revoked).toBe(3);
-    expect(Session.update).toHaveBeenCalledTimes(3);
+    expect(revoked).toBe(5);
+    expect(Session.update).toHaveBeenCalledTimes(5);
+  });
+
+  it('keeps the current head of the sign-in an exchanged caller was minted from', async () => {
+    const rows: Record<string, any> = {
+      child: { id: 'child', parentSessionId: 'parent-old', replacedBySessionId: null },
+      'parent-old': { id: 'parent-old', parentSessionId: null, replacedBySessionId: 'parent-new' },
+      'parent-new': { id: 'parent-new', parentSessionId: null, replacedBySessionId: null },
+    };
+    (Session.findByPk as any).mockImplementation(async (id: string) => rows[id] ?? null);
+    (Session.update as any).mockResolvedValue([0]);
+
+    await revokeOtherSessions('user-1', 'child', 'credential_deleted');
+
+    expect(Session.update).toHaveBeenCalledWith(expect.anything(), where('parent-new'));
+  });
+
+  it('keeps the named session when it cannot be read', async () => {
+    (Session.findByPk as any).mockResolvedValue(null);
+    (Session.update as any).mockResolvedValue([0]);
+
+    await revokeOtherSessions('user-1', 'session-1', 'credential_deleted');
+
+    expect(Session.update).toHaveBeenCalledWith(expect.anything(), where('session-1'));
   });
 });
 
