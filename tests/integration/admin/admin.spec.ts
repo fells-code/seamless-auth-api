@@ -1013,12 +1013,7 @@ describe('PATCH /admin/users/:userId', () => {
 
     expect(res.status).toBe(200);
     expect(user.update).toHaveBeenCalledWith(
-      {
-        phone: null,
-        phoneVerified: false,
-        phoneVerificationToken: null,
-        phoneVerificationTokenExpiry: null,
-      },
+      { phone: null, phoneVerified: false },
       expect.anything(),
     );
   });

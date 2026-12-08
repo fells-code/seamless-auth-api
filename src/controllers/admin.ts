@@ -330,8 +330,6 @@ export const updateUser = async (req: ServiceRequest, res: Response) => {
       if (nextPhone === null) {
         updateData.phone = null;
         updateData.phoneVerified = false;
-        updateData.phoneVerificationToken = null;
-        updateData.phoneVerificationTokenExpiry = null;
       } else if (typeof nextPhone === 'string') {
         const normalizedPhone = normalizePhoneNumber(nextPhone);
 
@@ -343,8 +341,6 @@ export const updateUser = async (req: ServiceRequest, res: Response) => {
         }
 
         updateData.phone = normalizedPhone;
-        updateData.phoneVerificationToken = null;
-        updateData.phoneVerificationTokenExpiry = null;
 
         if (normalizedPhone !== user.phone && !phoneVerifiedSupplied) {
           updateData.phoneVerified = false;

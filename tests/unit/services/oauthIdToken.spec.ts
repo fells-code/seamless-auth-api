@@ -208,7 +208,12 @@ describe('resolveOAuthUser with imported users', () => {
   };
 
   it('links a first sign-in to the user imported under that id, without trusting the email', async () => {
-    const imported = buildUser({ id: 'imported', email: 'ada@town.example', verified: false });
+    const imported = buildUser({
+      id: 'imported',
+      email: 'ada@town.example',
+      verified: false,
+      emailVerified: false,
+    });
     (OAuthIdentity.findOne as any).mockResolvedValue(null);
     (UserExternalId.findOne as any).mockResolvedValue({ userId: 'imported' });
     (User.findByPk as any).mockResolvedValue(imported);
@@ -219,9 +224,9 @@ describe('resolveOAuthUser with imported users', () => {
     expect(UserExternalId.findOne).toHaveBeenCalledWith({
       where: { source: 'entra-id', externalId: 'oid-1' },
     });
-    const [values] = (imported.update as any).mock.calls[0];
-    expect(values).toMatchObject({ verified: true });
-    expect(values).not.toHaveProperty('emailVerified');
+    expect(imported.save).toHaveBeenCalledTimes(1);
+    expect(imported.verified).toBe(true);
+    expect(imported.emailVerified).toBe(false);
     expect(User.findOne).not.toHaveBeenCalled();
   });
 

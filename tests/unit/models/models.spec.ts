@@ -27,6 +27,7 @@ vi.unmock('../../../src/models/userExternalIds.js');
 vi.unmock('../../../src/models/policyVersions.js');
 vi.unmock('../../../src/models/policyDrafts.js');
 vi.unmock('../../../src/models/oidcClientLinks.js');
+vi.unmock('../../../src/models/oneTimeCodes.js');
 
 // The predicate the loader filters on. It used to ask whether a file ended with its own
 // extension, which is always true, so everything but index was imported and required to

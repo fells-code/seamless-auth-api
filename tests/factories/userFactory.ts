@@ -15,6 +15,8 @@ export function buildUser(overrides: Partial<any> = {}) {
     update: vi.fn(),
     destroy: vi.fn(),
     save: vi.fn(),
+    // The row lock a claim or verification takes rereads the row; the copy stands in for it.
+    reload: vi.fn(),
     ...overrides,
   };
 }

@@ -9,6 +9,7 @@ const generateEmailOTPMock = vi.fn();
 const generatePhoneOTPMock = vi.fn();
 const verifyEmailOTPMock = vi.fn();
 const verifyPhoneOTPMock = vi.fn();
+const hasPendingOtpMock = vi.fn();
 const getSystemConfigMock = vi.fn();
 const isValidEmailMock = vi.fn();
 const isValidPhoneNumberMock = vi.fn();
@@ -51,6 +52,7 @@ vi.mock('../../../src/utils/otp.js', () => ({
   generatePhoneOTP: generatePhoneOTPMock,
   verifyEmailOTP: verifyEmailOTPMock,
   verifyPhoneOTP: verifyPhoneOTPMock,
+  hasPendingOtp: hasPendingOtpMock,
 }));
 
 vi.mock('../../../src/utils/utils.js', () => ({
@@ -71,10 +73,6 @@ type MockUser = {
   verified?: boolean;
   emailVerified?: boolean;
   phoneVerified?: boolean;
-  emailVerificationToken?: string;
-  emailVerificationTokenExpiry?: Date | null;
-  phoneVerificationToken?: string;
-  phoneVerificationTokenExpiry?: Date | null;
   update: ReturnType<typeof vi.fn>;
 };
 
@@ -87,10 +85,6 @@ function buildUser(overrides: Partial<MockUser> = {}): MockUser {
     verified: true,
     emailVerified: true,
     phoneVerified: true,
-    emailVerificationToken: 'EMAILOTP',
-    emailVerificationTokenExpiry: new Date(Date.now() + 60_000),
-    phoneVerificationToken: '123456',
-    phoneVerificationTokenExpiry: new Date(Date.now() + 60_000),
     update: vi.fn(),
     ...overrides,
   };
@@ -134,6 +128,8 @@ beforeEach(() => {
   reissueEphemeralTokenMock.mockResolvedValue('ephemeral-token');
   generatePhoneOTPMock.mockResolvedValue('654321');
   generateEmailOTPMock.mockResolvedValue('ABCDEF');
+  // A code is waiting on the request's attempt unless a test says otherwise.
+  hasPendingOtpMock.mockResolvedValue(true);
   getSystemConfigMock.mockResolvedValue({
     login_methods: ['passkey', 'magic_link', 'email_otp', 'phone_otp'],
     passkey_login_fallback_enabled: true,
@@ -158,7 +154,7 @@ describe('otp controller', () => {
 
     await sendPhoneOTP(req, res);
 
-    expect(generatePhoneOTPMock).toHaveBeenCalledWith(user, { sendMessage: false });
+    expect(generatePhoneOTPMock).toHaveBeenCalledWith(user, req, { sendMessage: false });
     expect(reissueEphemeralTokenMock).toHaveBeenCalledWith(user.id, req);
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith({
@@ -217,7 +213,7 @@ describe('otp controller', () => {
 
     await sendEmailOTP(req, res);
 
-    expect(generateEmailOTPMock).toHaveBeenCalledWith(user, { sendMessage: false });
+    expect(generateEmailOTPMock).toHaveBeenCalledWith(user, req, { sendMessage: false });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith({
       message: 'success',
@@ -248,20 +244,19 @@ describe('otp controller', () => {
     expect(res.json).toHaveBeenCalledWith({ error: 'login_method_disabled' });
   });
 
-  it('returns 401 when phone verification data is missing', async () => {
+  it('returns 401 when no phone code is waiting on this attempt', async () => {
     const { verifyPhoneNumber } = await loadOtpController();
-    const user = buildUser({
-      verified: false,
-      phoneVerificationToken: undefined,
-      phoneVerificationTokenExpiry: null,
-    });
+    const user = buildUser({ verified: false });
     const req = buildReq(user, {
       body: { verificationToken: '123456' },
     });
     const res = buildRes();
+    hasPendingOtpMock.mockResolvedValue(false);
 
     await verifyPhoneNumber(req, res);
 
+    expect(hasPendingOtpMock).toHaveBeenCalledWith(user, 'phone', req);
+    expect(verifyPhoneOTPMock).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });
   });
@@ -790,6 +785,42 @@ describe('otp controller', () => {
     expect(res.json).toHaveBeenCalledWith({ message: 'Success' });
   });
 
+  it('checks each code against the attempt that asked for it', async () => {
+    const otp = await loadOtpController();
+    const user = unclaimedUser();
+    const req = buildReq(user, { attemptId: 'attempt-a', body: { verificationToken: '123456' } });
+    verifyPhoneOTPMock.mockResolvedValue({ user, verified: false });
+    verifyEmailOTPMock.mockResolvedValue({ user, verified: false });
+
+    await otp.verifyPhoneNumber(req, buildRes());
+    await otp.verifyEmail(req, buildRes());
+
+    // The registration phone route must not succeed against a claim that landed first.
+    expect(verifyPhoneOTPMock).toHaveBeenCalledWith(user, '123456', req, {
+      attemptId: 'attempt-a',
+      unverifiedOnly: true,
+    });
+    expect(verifyEmailOTPMock).toHaveBeenCalledWith(user, '123456', req, {
+      attemptId: 'attempt-a',
+    });
+  });
+
+  it('checks login codes against the attempt that asked for them', async () => {
+    const otp = await loadOtpController();
+    const user = buildUser();
+    const req = buildReq(user, { attemptId: 'attempt-a', body: { verificationToken: '123456' } });
+    verifyPhoneOTPMock.mockResolvedValue({ user, verified: false });
+    verifyEmailOTPMock.mockResolvedValue({ user, verified: false });
+
+    await otp.verifyLoginPhoneNumber(req, buildRes());
+    await otp.verifyLoginEmail(req, buildRes());
+
+    expect(hasPendingOtpMock).toHaveBeenCalledWith(user, 'phone', req);
+    expect(hasPendingOtpMock).toHaveBeenCalledWith(user, 'email', req);
+    expect(verifyPhoneOTPMock).toHaveBeenCalledWith(user, '123456', req);
+    expect(verifyEmailOTPMock).toHaveBeenCalledWith(user, '123456', req);
+  });
+
   it('returns 401 when phone verification does not match', async () => {
     const { verifyPhoneNumber } = await loadOtpController();
     const res = buildRes();
@@ -839,17 +870,17 @@ describe('otp controller', () => {
     expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
   });
 
-  it('returns 401 when the email verification token or expiry is missing', async () => {
+  it('returns 401 when no email code is waiting on this attempt', async () => {
     const { verifyEmail } = await loadOtpController();
     const res = buildRes();
+    const user = buildUser();
+    const req = buildReq(user, { body: { verificationToken: 'EMAILOTP' } });
+    hasPendingOtpMock.mockResolvedValue(false);
 
-    await verifyEmail(
-      buildReq(buildUser({ emailVerificationTokenExpiry: null }), {
-        body: { verificationToken: 'EMAILOTP' },
-      }),
-      res,
-    );
+    await verifyEmail(req, res);
 
+    expect(hasPendingOtpMock).toHaveBeenCalledWith(user, 'email', req);
+    expect(verifyEmailOTPMock).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });
   });
@@ -928,17 +959,17 @@ describe('otp controller', () => {
     expect(verifyPhoneOTPMock).not.toHaveBeenCalled();
   });
 
-  it('returns 401 when login phone verification data is missing', async () => {
+  it('returns 401 when no login phone code is waiting on this attempt', async () => {
     const { verifyLoginPhoneNumber } = await loadOtpController();
     const res = buildRes();
+    const user = buildUser();
+    const req = buildReq(user, { body: { verificationToken: '123456' } });
+    hasPendingOtpMock.mockResolvedValue(false);
 
-    await verifyLoginPhoneNumber(
-      buildReq(buildUser({ phoneVerificationToken: undefined }), {
-        body: { verificationToken: '123456' },
-      }),
-      res,
-    );
+    await verifyLoginPhoneNumber(req, res);
 
+    expect(hasPendingOtpMock).toHaveBeenCalledWith(user, 'phone', req);
+    expect(verifyPhoneOTPMock).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });
   });
@@ -985,6 +1016,17 @@ describe('otp controller', () => {
     expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
   });
 
+  it('stops email verification when the user is locked out', async () => {
+    const { verifyEmail } = await loadOtpController();
+    const res = buildRes();
+    rejectIfUserLockedMock.mockResolvedValue(true);
+
+    await verifyEmail(buildReq(buildUser(), { body: { verificationToken: 'EMAILOTP' } }), res);
+
+    expect(hasPendingOtpMock).not.toHaveBeenCalled();
+    expect(verifyEmailOTPMock).not.toHaveBeenCalled();
+  });
+
   it('stops login email verification when the user is locked out', async () => {
     const { verifyLoginEmail } = await loadOtpController();
     const res = buildRes();
@@ -995,17 +1037,17 @@ describe('otp controller', () => {
     expect(verifyEmailOTPMock).not.toHaveBeenCalled();
   });
 
-  it('returns 401 when login email verification data is missing', async () => {
+  it('returns 401 when no login email code is waiting on this attempt', async () => {
     const { verifyLoginEmail } = await loadOtpController();
     const res = buildRes();
+    const user = buildUser();
+    const req = buildReq(user, { body: { verificationToken: 'EMAILOTP' } });
+    hasPendingOtpMock.mockResolvedValue(false);
 
-    await verifyLoginEmail(
-      buildReq(buildUser({ emailVerificationToken: undefined }), {
-        body: { verificationToken: 'EMAILOTP' },
-      }),
-      res,
-    );
+    await verifyLoginEmail(req, res);
 
+    expect(hasPendingOtpMock).toHaveBeenCalledWith(user, 'email', req);
+    expect(verifyEmailOTPMock).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });
   });

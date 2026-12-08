@@ -78,6 +78,7 @@ export function installAccountRecoveryStore() {
     const row = instance({
       id: randomUUID(),
       attemptId: null,
+      resumesRequestId: null,
       codeAttemptId: null,
       codeHash: null,
       codeExpiresAt: null,
@@ -101,6 +102,10 @@ export function installAccountRecoveryStore() {
       if (key) found.sort((a, b) => +(b[key] ?? 0) - +(a[key] ?? 0));
       return found[0] ?? null;
     },
+  );
+
+  (AccountRecoveryRequest.findByPk as any).mockImplementation(
+    async (id: string) => rows.find((row) => row.id === id) ?? null,
   );
 
   (AccountRecoveryRequest.findAll as any).mockImplementation(

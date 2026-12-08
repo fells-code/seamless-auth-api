@@ -27,6 +27,7 @@ import getLogger from '../utils/logger.js';
 import {
   generateEmailOTP,
   generatePhoneOTP,
+  hasPendingOtp,
   verifyEmailOTP,
   verifyPhoneOTP,
 } from '../utils/otp.js';
@@ -101,7 +102,7 @@ export const sendPhoneOTP = async (req: Request, res: Response) => {
     // Re-minted with the attempt it arrived on, so a resend neither starts a new one nor
     // extends it. Before the send, so an attempt that cannot continue sends nothing.
     const token = await reissueEphemeralToken(user.id, authReq);
-    const generatedToken = await generatePhoneOTP(user, {
+    const generatedToken = await generatePhoneOTP(user, authReq, {
       sendMessage: !useExternalDelivery,
     });
 
@@ -178,7 +179,7 @@ export const sendEmailOTP = async (req: Request, res: Response) => {
 
     logger.info('User requested an email OTP');
     const token = await reissueEphemeralToken(user.id, authReq);
-    const generatedToken = await generateEmailOTP(user, {
+    const generatedToken = await generateEmailOTP(user, authReq, {
       sendMessage: !useExternalDelivery,
     });
     await AuthEventService.log({
@@ -313,7 +314,7 @@ export const verifyPhoneNumber = async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Not allowed' });
   }
 
-  if (!user || !user.phoneVerificationTokenExpiry || !user.phoneVerificationToken) {
+  if (!(await hasPendingOtp(user, 'phone', authReq))) {
     logger.warn('Failed to find a user for this phone verification token');
     await AuthEventService.log({
       userId: user.id,
@@ -336,7 +337,10 @@ export const verifyPhoneNumber = async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Not allowed' });
     }
 
-    const verificationResult = await verifyPhoneOTP(user, verificationToken, authReq.attemptId);
+    const verificationResult = await verifyPhoneOTP(user, verificationToken, authReq, {
+      attemptId: authReq.attemptId,
+      unverifiedOnly: true,
+    });
 
     user = verificationResult.user;
     const verified = verificationResult.verified;
@@ -415,7 +419,7 @@ export const verifyEmail = async (req: Request, res: Response) => {
 
   logger.info('Verifying email');
 
-  if (!user || !user.emailVerificationTokenExpiry || !user.emailVerificationToken) {
+  if (!(await hasPendingOtp(user, 'email', authReq))) {
     logger.warn(`Failed to find a user for this email verification token`);
     await AuthEventService.log({
       userId: user.id,
@@ -448,7 +452,9 @@ export const verifyEmail = async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Not allowed' });
   }
 
-  const verificationResult = await verifyEmailOTP(user, verificationToken, authReq.attemptId);
+  const verificationResult = await verifyEmailOTP(user, verificationToken, authReq, {
+    attemptId: authReq.attemptId,
+  });
 
   user = verificationResult.user;
   const verified = verificationResult.verified;
@@ -543,7 +549,7 @@ export const verifyLoginPhoneNumber = async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Not allowed' });
   }
 
-  if (!user || !user.phoneVerificationTokenExpiry || !user.phoneVerificationToken) {
+  if (!(await hasPendingOtp(user, 'phone', authReq))) {
     logger.warn('Failed to find a user for this phone verification token');
     await AuthEventService.log({
       userId: user.id,
@@ -566,7 +572,7 @@ export const verifyLoginPhoneNumber = async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Not allowed' });
     }
 
-    const verificationResult = await verifyPhoneOTP(user, verificationToken);
+    const verificationResult = await verifyPhoneOTP(user, verificationToken, authReq);
 
     user = verificationResult.user;
     const verified = verificationResult.verified;
@@ -643,7 +649,7 @@ export const verifyLoginEmail = async (req: Request, res: Response) => {
 
   logger.info('Verifying login email');
 
-  if (!user || !user.emailVerificationTokenExpiry || !user.emailVerificationToken) {
+  if (!(await hasPendingOtp(user, 'email', authReq))) {
     logger.warn(`Failed to find a user for this email verification token`);
     await AuthEventService.log({
       userId: user.id,
@@ -676,7 +682,7 @@ export const verifyLoginEmail = async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Not allowed' });
   }
 
-  const verificationResult = await verifyEmailOTP(user, verificationToken);
+  const verificationResult = await verifyEmailOTP(user, verificationToken, authReq);
 
   user = verificationResult.user;
   const verified = verificationResult.verified;

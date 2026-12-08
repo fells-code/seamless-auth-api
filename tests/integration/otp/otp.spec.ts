@@ -2,6 +2,7 @@ import request from 'supertest';
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { createApp } from '../../../src/app';
 import { getSystemConfig } from '../../../src/config/getSystemConfig.js';
+import { OneTimeCode } from '../../../src/models/oneTimeCodes.js';
 import { Application } from 'express';
 
 vi.mock('../../../src/models/authEvents.js', () => ({
@@ -149,6 +150,7 @@ describe('OTP - Verify Email', () => {
   });
 
   it('succeeds when OTP valid', async () => {
+    (OneTimeCode.count as any).mockResolvedValue(1);
     (verifyEmailOTP as any).mockResolvedValue({
       user: {
         id: 'user-1',

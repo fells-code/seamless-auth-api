@@ -21,7 +21,7 @@ import { registrationDecoySubjectFor } from '../services/decoyPrincipal.js';
 import { DeliveryError } from '../services/deliveryError.js';
 import { AuthenticatedRequest } from '../types/types.js';
 import getLogger from '../utils/logger.js';
-import { generateEmailOTP, generatePhoneOTP, verifyPhoneOTP } from '../utils/otp.js';
+import { generateEmailOTP, generatePhoneOTP, hasPendingOtp, verifyPhoneOTP } from '../utils/otp.js';
 import { isValidEmail, isValidPhoneNumber, normalizePhoneNumber } from '../utils/utils.js';
 
 const logger = getLogger('registration');
@@ -41,7 +41,7 @@ async function sendRegistrationEmailOtp(
   let otp: string;
 
   try {
-    otp = await generateEmailOTP(user, { sendMessage });
+    otp = await generateEmailOTP(user, { attemptId }, { sendMessage });
   } catch (error) {
     if (error instanceof DeliveryError) {
       await AuthEventService.log({
@@ -321,8 +321,6 @@ export const registerPhone = async (req: Request, res: Response) => {
     await user.update({
       phone: normalizedPhone,
       phoneVerified: phoneChanged ? false : user.phoneVerified,
-      phoneVerificationToken: null,
-      phoneVerificationTokenExpiry: null,
     });
 
     user.phone = normalizedPhone;
@@ -332,7 +330,7 @@ export const registerPhone = async (req: Request, res: Response) => {
 
     const shouldSendVerification = phoneChanged || !user.phoneVerified;
     const phoneOtp = shouldSendVerification
-      ? await generatePhoneOTP(user, { sendMessage: !useExternalDelivery })
+      ? await generatePhoneOTP(user, authReq, { sendMessage: !useExternalDelivery })
       : null;
 
     await AuthEventService.log({
@@ -378,7 +376,7 @@ export const verifyRegisteredPhone = async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  if (!user.phone || !user.phoneVerificationTokenExpiry || !user.phoneVerificationToken) {
+  if (!user.phone || !(await hasPendingOtp(user, 'phone', authReq))) {
     await AuthEventService.log({
       userId: user.id,
       type: 'verify_otp_suspicious',
@@ -401,7 +399,7 @@ export const verifyRegisteredPhone = async (req: Request, res: Response) => {
   }
 
   try {
-    const verificationResult = await verifyPhoneOTP(user, verificationToken);
+    const verificationResult = await verifyPhoneOTP(user, verificationToken, authReq);
 
     if (!verificationResult.verified) {
       await AuthEventService.log({

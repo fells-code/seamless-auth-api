@@ -20,6 +20,8 @@ export interface AccountRecoveryRequestAttributes {
   channel: RecoveryChannel;
   state: StoredRecoveryState;
   attemptId?: string | null;
+  // Set on a code issued to resume an open request, which the code row points at.
+  resumesRequestId?: string | null;
   codeAttemptId?: string | null;
   codeHash?: string | null;
   codeExpiresAt?: Date | null;
@@ -37,6 +39,7 @@ type AccountRecoveryRequestCreationAttributes = Optional<
   AccountRecoveryRequestAttributes,
   | 'id'
   | 'attemptId'
+  | 'resumesRequestId'
   | 'codeAttemptId'
   | 'codeHash'
   | 'codeExpiresAt'
@@ -57,6 +60,7 @@ export class AccountRecoveryRequest
   declare channel: RecoveryChannel;
   declare state: StoredRecoveryState;
   declare attemptId: string | null;
+  declare resumesRequestId: string | null;
   declare codeAttemptId: string | null;
   declare codeHash: string | null;
   declare codeExpiresAt: Date | null;
@@ -92,6 +96,10 @@ const initializeAccountRecoveryRequestModel = (sequelize: Sequelize) => {
       },
       attemptId: {
         type: DataTypes.STRING,
+        allowNull: true,
+      },
+      resumesRequestId: {
+        type: DataTypes.UUID,
         allowNull: true,
       },
       codeAttemptId: {

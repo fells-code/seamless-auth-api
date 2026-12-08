@@ -85,10 +85,6 @@ beforeEach(() => {
 function realUser(overrides: Record<string, unknown> = {}) {
   return buildUser({
     verified: true,
-    emailVerificationToken: null,
-    emailVerificationTokenExpiry: null,
-    phoneVerificationToken: null,
-    phoneVerificationTokenExpiry: null,
     ...overrides,
   });
 }
