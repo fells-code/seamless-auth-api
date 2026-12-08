@@ -7,6 +7,7 @@
 import { Request, Response } from 'express';
 
 import { canReturnExternalDelivery } from '../lib/externalDelivery.js';
+import { isPhoneInUseError, PHONE_IN_USE_BODY } from '../lib/phoneInUse.js';
 import { reviewAccountMetadata } from '../lib/reviewAccounts.js';
 import { reissueEphemeralToken } from '../lib/token.js';
 import { AuthEventService } from '../services/authEventService.js';
@@ -376,6 +377,16 @@ export const verifyPhoneNumber = async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Not allowed' });
     }
   } catch (error) {
+    if (isPhoneInUseError(error)) {
+      await AuthEventService.log({
+        userId: user.id,
+        type: 'verify_otp_failed',
+        req,
+        metadata: { reason: 'Phone already verified on another account.' },
+      });
+      return res.status(409).json(PHONE_IN_USE_BODY);
+    }
+
     logger.error(`Failed to verify OTP: ${error}`);
     return res.status(500).json({ error: 'Internal server error' });
   }

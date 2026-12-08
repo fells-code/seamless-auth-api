@@ -17752,7 +17752,7 @@
     "/oauth/{providerId}/callback": {
       "post": {
         "summary": "Finish OAuth login",
-        "description": "Answers 403 with `code: oauth_provider_retired` when an organization the user belongs to has retired this provider, and 403 `login_method_disabled` when the account has to sign in with a passkey (phishing-resistant-only mode, or the account holds a passkey and `passkey_login_fallback_enabled` is off). A success carries `nextStep: enroll_passkey` when the provider has `promptPasskeyEnrollment` set and the user has no passkey yet. A login hook can refuse the sign-in: 403 `login_denied` with the hook's `message`, or 503 `login_hook_unavailable`.",
+        "description": "Answers 403 with `code: oauth_provider_retired` when an organization the user belongs to has retired this provider, and 403 `login_method_disabled` when the account has been revoked or has to sign in with a passkey (phishing-resistant-only mode, or the account holds a passkey and `passkey_login_fallback_enabled` is off). A success carries `nextStep: enroll_passkey` when the provider has `promptPasskeyEnrollment` set and the user has no passkey yet. A login hook can refuse the sign-in: 403 `login_denied` with the hook's `message`, or 503 `login_hook_unavailable`.",
         "tags": ["OAuth"],
         "parameters": [
           {
@@ -28237,6 +28237,7 @@
     "/otp/verify-phone-otp": {
       "post": {
         "summary": "Verify phone OTP",
+        "description": "Answers 409 when another account has already verified the number.",
         "tags": ["OTP"],
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
@@ -28346,6 +28347,19 @@
           },
           "403": {
             "description": "HTTP 403",
+            "content": {
+              "application/json": {
+                "example": { "message": "string", "error": "string" },
+                "schema": {
+                  "type": "object",
+                  "properties": { "message": { "type": "string" }, "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "HTTP 409",
             "content": {
               "application/json": {
                 "example": { "message": "string", "error": "string" },
@@ -29268,6 +29282,7 @@
     "/registration/phone": {
       "post": {
         "summary": "Register a phone number for the authenticated user",
+        "description": "Sends a code whether or not another account holds the number, so the answer does not say which numbers are registered. A number another account has verified is refused at verification with 409.",
         "tags": ["Registration"],
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
@@ -29485,19 +29500,6 @@
               }
             }
           },
-          "409": {
-            "description": "HTTP 409",
-            "content": {
-              "application/json": {
-                "example": { "message": "string", "error": "string" },
-                "schema": {
-                  "type": "object",
-                  "properties": { "message": { "type": "string" }, "error": { "type": "string" } },
-                  "required": ["error"]
-                }
-              }
-            }
-          },
           "429": {
             "description": "HTTP 429",
             "content": {
@@ -29530,6 +29532,7 @@
     "/registration/phone/verify": {
       "post": {
         "summary": "Verify the authenticated user phone number",
+        "description": "Answers 409 when another account has already verified the number.",
         "tags": ["Registration"],
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
@@ -29665,6 +29668,19 @@
                     "expiresAt": { "type": "string", "nullable": true },
                     "maxAgeSeconds": { "type": "number" }
                   },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "HTTP 409",
+            "content": {
+              "application/json": {
+                "example": { "message": "string", "error": "string" },
+                "schema": {
+                  "type": "object",
+                  "properties": { "message": { "type": "string" }, "error": { "type": "string" } },
                   "required": ["error"]
                 }
               }
@@ -36254,7 +36270,7 @@
       },
       "delete": {
         "summary": "Delete credential",
-        "description": "Needs a fresh step-up.",
+        "description": "Needs a fresh step-up. Signs out every other session on the account, keeping the one that made the request, since a removed passkey is often a lost device.",
         "tags": ["Users"],
         "security": [{ "bearerAuth": [] }],
         "requestBody": {

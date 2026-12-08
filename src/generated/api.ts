@@ -16572,7 +16572,7 @@ export interface paths {
     put?: never;
     /**
      * Finish OAuth login
-     * @description Answers 403 with `code: oauth_provider_retired` when an organization the user belongs to has retired this provider, and 403 `login_method_disabled` when the account has to sign in with a passkey (phishing-resistant-only mode, or the account holds a passkey and `passkey_login_fallback_enabled` is off). A success carries `nextStep: enroll_passkey` when the provider has `promptPasskeyEnrollment` set and the user has no passkey yet. A login hook can refuse the sign-in: 403 `login_denied` with the hook's `message`, or 503 `login_hook_unavailable`.
+     * @description Answers 403 with `code: oauth_provider_retired` when an organization the user belongs to has retired this provider, and 403 `login_method_disabled` when the account has been revoked or has to sign in with a passkey (phishing-resistant-only mode, or the account holds a passkey and `passkey_login_fallback_enabled` is off). A success carries `nextStep: enroll_passkey` when the provider has `promptPasskeyEnrollment` set and the user has no passkey yet. A login hook can refuse the sign-in: 403 `login_denied` with the hook's `message`, or 503 `login_hook_unavailable`.
      */
     post: {
       parameters: {
@@ -26556,7 +26556,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Verify phone OTP */
+    /**
+     * Verify phone OTP
+     * @description Answers 409 when another account has already verified the number.
+     */
     post: {
       parameters: {
         query?: never;
@@ -26663,6 +26666,24 @@ export interface paths {
         };
         /** @description HTTP 403 */
         403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            /**
+             * @example {
+             *       "message": "string",
+             *       "error": "string"
+             *     }
+             */
+            'application/json': {
+              message?: string;
+              error: string;
+            };
+          };
+        };
+        /** @description HTTP 409 */
+        409: {
           headers: {
             [name: string]: unknown;
           };
@@ -27736,7 +27757,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Register a phone number for the authenticated user */
+    /**
+     * Register a phone number for the authenticated user
+     * @description Sends a code whether or not another account holds the number, so the answer does not say which numbers are registered. A number another account has verified is refused at verification with 409.
+     */
     post: {
       parameters: {
         query?: never;
@@ -27915,24 +27939,6 @@ export interface paths {
             };
           };
         };
-        /** @description HTTP 409 */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            /**
-             * @example {
-             *       "message": "string",
-             *       "error": "string"
-             *     }
-             */
-            'application/json': {
-              message?: string;
-              error: string;
-            };
-          };
-        };
         /** @description HTTP 429 */
         429: {
           headers: {
@@ -27986,7 +27992,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Verify the authenticated user phone number */
+    /**
+     * Verify the authenticated user phone number
+     * @description Answers 409 when another account has already verified the number.
+     */
     post: {
       parameters: {
         query?: never;
@@ -28117,6 +28126,24 @@ export interface paths {
               verifiedAt?: string | null;
               expiresAt?: string | null;
               maxAgeSeconds?: number;
+            };
+          };
+        };
+        /** @description HTTP 409 */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            /**
+             * @example {
+             *       "message": "string",
+             *       "error": "string"
+             *     }
+             */
+            'application/json': {
+              message?: string;
+              error: string;
             };
           };
         };
@@ -34704,7 +34731,7 @@ export interface paths {
     };
     /**
      * Delete credential
-     * @description Needs a fresh step-up.
+     * @description Needs a fresh step-up. Signs out every other session on the account, keeping the one that made the request, since a removed passkey is often a lost device.
      */
     delete: {
       parameters: {

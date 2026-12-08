@@ -102,7 +102,11 @@ async function loadContext(request: ImportUsersRequest) {
           })
         : Promise.resolve([]),
       User.findAll({ where: { email: { [Op.in]: emails } } }),
-      phones.length ? User.findAll({ where: { phone: { [Op.in]: phones } } }) : Promise.resolve([]),
+      // Only a verified number belongs to an account. An unverified one may be attached to
+      // several, by anyone, and must not keep the import from giving it to its owner.
+      phones.length
+        ? User.findAll({ where: { phone: { [Op.in]: phones }, phoneVerified: true } })
+        : Promise.resolve([]),
       orgIds.length
         ? Organization.findAll({ where: { id: { [Op.in]: orgIds } } })
         : Promise.resolve([]),

@@ -12,7 +12,11 @@ import {
   verifyMagicLink,
 } from '../controllers/magicLinks.js';
 import { createRouter } from '../lib/createRouter.js';
-import { magicLinkEmailLimiter, magicLinkIpLimiter } from '../middleware/rateLimit.js';
+import {
+  magicLinkCheckLimiter,
+  magicLinkEmailLimiter,
+  magicLinkIpLimiter,
+} from '../middleware/rateLimit.js';
 import { ErrorSchema, InternalErrorSchema, MessageSchema } from '../schemas/generic.responses.js';
 import {
   MagicLinkConfirmBodySchema,
@@ -83,6 +87,7 @@ magicLinkRouter.get(
     summary: 'Poll for magic link confirmation',
     decoy: decoyPollMagicLink,
     tags: ['MagicLinks'],
+    middleware: [magicLinkCheckLimiter],
 
     schemas: {
       response: {

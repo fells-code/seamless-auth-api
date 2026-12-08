@@ -835,6 +835,27 @@ describe('otp controller', () => {
     expect(res.json).toHaveBeenCalledWith({ error: 'Not allowed' });
   });
 
+  it('answers 409 when another account has already verified the number', async () => {
+    const { UniqueConstraintError } = await import('sequelize');
+    const { verifyPhoneNumber } = await loadOtpController();
+    const res = buildRes();
+    verifyPhoneOTPMock.mockRejectedValue(
+      new Error('Failed to update user verification via phone OTP', {
+        cause: new UniqueConstraintError({}),
+      }),
+    );
+
+    await verifyPhoneNumber(
+      buildReq(unclaimedUser(), { body: { verificationToken: '123456' } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: 'Phone number in use' }),
+    );
+  });
+
   it('returns 500 when phone verification throws', async () => {
     const { verifyPhoneNumber } = await loadOtpController();
     const res = buildRes();

@@ -400,6 +400,12 @@ export const updateUser = async (req: ServiceRequest, res: Response) => {
         },
       });
     } catch (error) {
+      // Email is unique, and a phone is once verified, so another account can hold either.
+      if (error instanceof UniqueConstraintError) {
+        res.status(409).json({ error: 'Email or phone number already in use' });
+        return;
+      }
+
       logger.error(`Failed to update user ${error}`);
       res.status(500).json({ error: 'Failed to update user' });
       return;

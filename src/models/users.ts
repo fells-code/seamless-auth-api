@@ -98,10 +98,11 @@ const initializeUserModel = (sequelize: Sequelize) => {
         allowNull: false,
         unique: true,
       },
+      // Unique only where verified (`users_verified_phone_key`), so an unproven number on one
+      // account cannot keep its owner from adding it to theirs.
       phone: {
         type: DataTypes.STRING,
         allowNull: true,
-        unique: true,
       },
       roles: {
         type: DataTypes.ARRAY(DataTypes.STRING),

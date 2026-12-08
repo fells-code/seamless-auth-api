@@ -302,6 +302,22 @@ describe('POST /registration/register', () => {
     expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ phone: null }));
   });
 
+  // A number only attached to another account, unproven, does not hold it against its owner.
+  it('attaches a phone that only an unverified account holds', async () => {
+    (User.findOne as any).mockResolvedValue(null);
+    (User.create as any).mockResolvedValue(buildUser({ id: 'new-user', verified: false }));
+
+    const res = await request(app)
+      .post('/registration/register')
+      .send(buildRegistrationRequest({ phone: '+14155552671' }));
+
+    expect(res.status).toBe(200);
+    expect(User.findOne).toHaveBeenCalledWith({
+      where: { phone: '+14155552671', phoneVerified: true },
+    });
+    expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ phone: '+14155552671' }));
+  });
+
   it('does not reveal that the identifiers belong to different accounts', async () => {
     const emailOwner = buildUser({ id: 'user-1', email: 'test@example.com' });
     (User.findOne as any)
@@ -510,13 +526,16 @@ describe('POST /registration/phone', () => {
     );
   });
 
-  it('rejects an in-use phone number', async () => {
-    (User.findOne as any).mockResolvedValue(buildUser({ id: 'other-user' }));
+  // Refusing a number another account holds told any signed-in caller which numbers are
+  // registered. A code goes out either way; a verified holder is refused at verification.
+  it('answers a number another account holds as it answers any other', async () => {
+    (User.findOne as any).mockResolvedValue(buildUser({ id: 'other-user', phoneVerified: true }));
 
     const res = await request(app).post('/registration/phone').send({ phone: '+14155550000' });
 
-    expect(res.status).toBe(409);
-    expect(generatePhoneOTP).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(User.findOne).not.toHaveBeenCalled();
+    expect(generatePhoneOTP).toHaveBeenCalled();
   });
 
   it('rejects an invalid phone number', async () => {
@@ -538,8 +557,8 @@ describe('POST /registration/phone', () => {
     expect(generatePhoneOTP).not.toHaveBeenCalled();
   });
 
-  it('returns 500 when the phone lookup throws', async () => {
-    (User.findOne as any).mockRejectedValue(new Error('db down'));
+  it('returns 500 when the code cannot be issued', async () => {
+    (generatePhoneOTP as any).mockRejectedValue(new Error('db down'));
 
     const res = await request(app).post('/registration/phone').send({ phone: '+14155550000' });
 
@@ -593,6 +612,24 @@ describe('POST /registration/phone/verify', () => {
     expect(res.status).toBe(401);
     expect(res.body.error).toBe('Failed to verify OTP');
     expect(verifyPhoneOTP).not.toHaveBeenCalled();
+  });
+
+  it('refuses a number another account has already verified with 409', async () => {
+    (verifyPhoneOTP as any).mockRejectedValue(
+      new Error('Failed to update user verification via phone OTP', {
+        cause: new UniqueConstraintError({}),
+      }),
+    );
+
+    const res = await request(app)
+      .post('/registration/phone/verify')
+      .send({ verificationToken: '123456' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Phone number in use');
+    expect(AuthEventService.log).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'verify_otp_failed' }),
+    );
   });
 
   it('rejects an incorrect verification token', async () => {

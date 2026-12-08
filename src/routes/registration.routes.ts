@@ -6,7 +6,11 @@
 
 import { register, registerPhone, verifyRegisteredPhone } from '../controllers/registration.js';
 import { createRouter } from '../lib/createRouter.js';
-import { otpIdentityLimiter, otpIpLimiter } from '../middleware/rateLimit.js';
+import {
+  otpIdentityLimiter,
+  otpIpLimiter,
+  otpPhoneTargetLimiter,
+} from '../middleware/rateLimit.js';
 import { requireFactorEnrollmentProof } from '../middleware/requireFactorEnrollmentProof.js';
 import { ErrorSchema } from '../schemas/generic.responses.js';
 import { VerifyOTPRequestSchema } from '../schemas/otp.requests.js';
@@ -51,8 +55,17 @@ registrationRouter.post(
     adapter: { delivery: true },
     auth: 'access',
     summary: 'Register a phone number for the authenticated user',
+    description:
+      'Sends a code whether or not another account holds the number, so the answer does not ' +
+      'say which numbers are registered. A number another account has verified is refused at ' +
+      'verification with 409.',
     tags: ['Registration'],
-    middleware: [requireFactorEnrollmentProof, otpIpLimiter, otpIdentityLimiter],
+    middleware: [
+      requireFactorEnrollmentProof,
+      otpIpLimiter,
+      otpIdentityLimiter,
+      otpPhoneTargetLimiter,
+    ],
 
     schemas: {
       body: RegisterPhoneRequestSchema,
@@ -61,7 +74,6 @@ registrationRouter.post(
         200: RegisterPhoneSuccessSchema,
         400: ErrorSchema,
         401: ErrorSchema,
-        409: ErrorSchema,
         500: ErrorSchema,
       },
     },
@@ -75,6 +87,7 @@ registrationRouter.post(
     middleware: [requireFactorEnrollmentProof],
     auth: 'access',
     summary: 'Verify the authenticated user phone number',
+    description: 'Answers 409 when another account has already verified the number.',
     tags: ['Registration'],
 
     schemas: {
@@ -83,6 +96,7 @@ registrationRouter.post(
       response: {
         200: OTPVerifyTokenSuccessSchema,
         401: ErrorSchema,
+        409: ErrorSchema,
         500: ErrorSchema,
       },
     },

@@ -1093,6 +1093,20 @@ describe('PATCH /admin/users/:userId', () => {
     );
   });
 
+  it('answers 409 when another account already holds the address or verified phone', async () => {
+    const { UniqueConstraintError } = await import('sequelize');
+    const user = buildUser();
+    (user.update as any).mockRejectedValue(new UniqueConstraintError({}));
+    (User.findByPk as any).mockResolvedValue(user);
+
+    const res = await request(app)
+      .patch('/admin/users/user-1')
+      .send({ roles: ['admin'] });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Email or phone number already in use');
+  });
+
   it('returns 500 when the user update fails', async () => {
     const user = buildUser();
     (user.update as any).mockRejectedValue(new Error('boom'));
