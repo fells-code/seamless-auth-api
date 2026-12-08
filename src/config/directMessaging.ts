@@ -9,10 +9,15 @@ import {
   createAuthMessagingService,
   type EmailTransport,
   MessagingConfigurationError,
+  normalizeAppLinkSchemes,
   type SmsTransport,
 } from '@seamless-auth/messaging';
 import { createAwsEmailTransport, createAwsSmsTransport } from '@seamless-auth/messaging-aws';
 import { createTwilioSmsTransport } from '@seamless-auth/messaging-twilio';
+
+import getLogger from '../utils/logger.js';
+
+const logger = getLogger('messaging');
 
 export type DirectSmsProvider = 'aws' | 'twilio';
 
@@ -109,11 +114,51 @@ function buildSmsTransport() {
   });
 }
 
-export function createDirectAuthMessagingService(appName: string): AuthMessagingService {
+/**
+ * The app schemes among `magic_link_redirect_uris`, such as `myapp` for `myapp://auth`.
+ * Messaging only sends a magic link whose scheme it was given, so without these a link
+ * to an allowed native-app target was accepted here and then never delivered.
+ */
+export function magicLinkAppSchemes(redirectUris: readonly string[] = []): string[] {
+  const schemes = new Set<string>();
+
+  for (const uri of redirectUris) {
+    let protocol: string;
+
+    try {
+      protocol = new URL(uri).protocol;
+    } catch {
+      continue;
+    }
+
+    if (protocol === 'http:' || protocol === 'https:') {
+      continue;
+    }
+
+    // One bad entry (say `javascript:`) must not take down every OTP and magic link
+    // send, so it is left out on its own and links to it are refused at send time.
+    try {
+      normalizeAppLinkSchemes([protocol], 'magic_link_redirect_uris');
+      schemes.add(protocol.slice(0, -1));
+    } catch {
+      logger.warn(
+        `Ignoring the "${protocol}" scheme in magic_link_redirect_uris: magic links cannot be sent to it.`,
+      );
+    }
+  }
+
+  return [...schemes].sort();
+}
+
+export function createDirectAuthMessagingService(
+  appName: string,
+  appLinkSchemes: string[] = [],
+): AuthMessagingService {
   return createAuthMessagingService({
     appName,
     email: buildEmailTransport(),
     sms: buildSmsTransport(),
+    appLinkSchemes,
   });
 }
 

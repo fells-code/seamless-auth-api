@@ -7,14 +7,24 @@ const createTwilioSmsTransportMock = vi.fn();
 
 vi.unmock('../../../src/config/directMessaging.js');
 
-vi.mock('@seamless-auth/messaging', () => {
+const warnMock = vi.fn();
+
+vi.mock('@seamless-auth/messaging', async () => {
+  const actual = await vi.importActual<typeof import('@seamless-auth/messaging')>(
+    '@seamless-auth/messaging',
+  );
   class MessagingConfigurationError extends Error {}
 
   return {
     MessagingConfigurationError,
     createAuthMessagingService: createAuthMessagingServiceMock,
+    normalizeAppLinkSchemes: actual.normalizeAppLinkSchemes,
   };
 });
+
+vi.mock('../../../src/utils/logger.js', () => ({
+  default: () => ({ debug: vi.fn(), info: vi.fn(), warn: warnMock, error: vi.fn() }),
+}));
 
 vi.mock('@seamless-auth/messaging-aws', () => ({
   createAwsEmailTransport: createAwsEmailTransportMock,
@@ -71,6 +81,7 @@ describe('directMessaging config', () => {
       appName: 'Test App',
       email: { name: 'aws-email' },
       sms: { name: 'aws-sms' },
+      appLinkSchemes: [],
     });
     expect(result).toEqual({ name: 'messaging-service' });
   });
@@ -159,5 +170,45 @@ describe('directMessaging config', () => {
       'MESSAGING_TWILIO_ACCOUNT_SID, MESSAGING_TWILIO_AUTH_TOKEN, and MESSAGING_SMS_FROM are required when MESSAGING_SMS_PROVIDER=twilio.',
     );
     expect(createTwilioSmsTransportMock).not.toHaveBeenCalled();
+  });
+
+  it('passes app link schemes through to the messaging service', async () => {
+    process.env.AWS_REGION = 'us-east-1';
+    process.env.SES_EMAIL = 'noreply@example.com';
+
+    const { createDirectAuthMessagingService } =
+      await import('../../../src/config/directMessaging.js');
+
+    createDirectAuthMessagingService('Test App', ['myapp']);
+
+    expect(createAuthMessagingServiceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ appLinkSchemes: ['myapp'] }),
+    );
+  });
+
+  it('takes the app schemes from magic link redirect URIs', async () => {
+    const { magicLinkAppSchemes } = await import('../../../src/config/directMessaging.js');
+
+    expect(
+      magicLinkAppSchemes([
+        'https://app.example.com/verify-magiclink',
+        'http://localhost:3000/verify-magiclink',
+        'myapp://auth',
+        'MyApp://other',
+        'com.example.app:/callback',
+        'not a url',
+      ]),
+    ).toEqual(['com.example.app', 'myapp']);
+    expect(magicLinkAppSchemes()).toEqual([]);
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  it('leaves out schemes a browser or mail client handles, with a warning', async () => {
+    const { magicLinkAppSchemes } = await import('../../../src/config/directMessaging.js');
+
+    expect(
+      magicLinkAppSchemes(['javascript:alert(1)', 'data:text/html,x', 'file:///x', 'myapp://auth']),
+    ).toEqual(['myapp']);
+    expect(warnMock).toHaveBeenCalledTimes(3);
   });
 });
