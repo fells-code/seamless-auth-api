@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Application } from 'express';
@@ -9,6 +10,7 @@ import { User } from '../../../src/models/users.js';
 import { AuthEventService } from '../../../src/services/authEventService.js';
 import { buildCredential } from '../../factories/credentialFactory.js';
 import { buildFreshStepUpSession } from '../../factories/sessionFactory.js';
+import { revokeOrphanedChildSessions } from '../../../src/services/sessionService.js';
 
 let app: Application;
 
@@ -198,6 +200,52 @@ describe('DELETE /users/credentials', () => {
     );
   });
 
+  it('signs out every other session and keeps the caller', async () => {
+    const cred = buildCredential();
+
+    (Credential.findOne as any).mockResolvedValue(cred);
+    (Credential.count as any).mockResolvedValue(2);
+    (Session.update as any).mockResolvedValueOnce([2]).mockResolvedValue([0]);
+
+    const res = await request(app).delete('/users/credentials').send({ id: 'cred-1' });
+
+    expect(res.status).toBe(200);
+    expect(Session.update).toHaveBeenCalledWith(
+      { revokedAt: expect.any(Date), revokedReason: 'credential_deleted' },
+      {
+        where: expect.objectContaining({
+          userId: 'user-1',
+          id: { [Op.ne]: 'session-1' },
+          revokedAt: null,
+        }),
+      },
+    );
+    expect(revokeOrphanedChildSessions).toHaveBeenCalledWith({
+      userId: 'user-1',
+      parentSessionId: null,
+    });
+    expect(AuthEventService.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'credentials_deleted',
+        metadata: expect.objectContaining({ revokedSessions: 2 }),
+      }),
+    );
+  });
+
+  it('signs nothing out when the credential is not deleted', async () => {
+    const cred = buildCredential();
+
+    (Credential.findOne as any).mockResolvedValue(cred);
+    (Credential.count as any).mockResolvedValue(1);
+
+    await request(app).delete('/users/credentials').send({ id: 'cred-1' });
+
+    expect(Session.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ revokedReason: 'credential_deleted' }),
+      expect.anything(),
+    );
+  });
+
   it('rejects deleting last credential', async () => {
     const cred = buildCredential();
 
@@ -215,6 +263,18 @@ describe('DELETE /users/credentials', () => {
     const res = await request(app).delete('/users/credentials').send({ id: 'bad' });
 
     expect(res.status).toBe(404);
+  });
+
+  it('keeps the passkey when the sessions cannot be revoked', async () => {
+    const cred = buildCredential();
+    (Credential.findOne as any).mockResolvedValue(cred);
+    (Credential.count as any).mockResolvedValue(2);
+    (Session.update as any).mockRejectedValue(new Error('boom'));
+
+    const res = await request(app).delete('/users/credentials').send({ id: 'cred-1' });
+
+    expect(res.status).toBe(500);
+    expect(cred.destroy).not.toHaveBeenCalled();
   });
 
   it('returns 500 when destroy fails', async () => {
