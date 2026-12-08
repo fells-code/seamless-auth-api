@@ -5,6 +5,7 @@ import {
   decoyPrincipalForSubject,
   decoySubjectFor,
   isRegistrationDecoySubject,
+  lookupRefFor,
   registrationDecoySubjectFor,
 } from '../../../src/services/decoyPrincipal.js';
 
@@ -12,6 +13,23 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 
 beforeEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe('lookupRefFor', () => {
+  it('is stable, folds case, and differs by identifier and type', () => {
+    expect(lookupRefFor('NOBODY@example.com', 'email')).toBe(
+      lookupRefFor('nobody@example.com', 'email'),
+    );
+    expect(lookupRefFor('a@example.com', 'email')).not.toBe(lookupRefFor('b@example.com', 'email'));
+    expect(lookupRefFor('+15555550100', 'phone')).not.toBe(lookupRefFor('+15555550100', 'email'));
+    expect(lookupRefFor('nobody@example.com', 'email')).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('is not the decoy subject, which a caller holds', () => {
+    expect(lookupRefFor('nobody@example.com', 'email')).not.toBe(
+      decoySubjectFor('nobody@example.com', 'email').replaceAll('-', ''),
+    );
+  });
 });
 
 describe('decoySubjectFor', () => {
