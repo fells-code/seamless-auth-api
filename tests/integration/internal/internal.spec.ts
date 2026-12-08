@@ -11,6 +11,7 @@ import {
   getAuthEventSummary,
   getAuthEventTimeseries,
 } from '../../../src/controllers/internalMetrics.js';
+import { EXPECTED_FRICTION } from '../../../src/controllers/internalSecurity.js';
 import { getFunnelMetrics } from '../../../src/services/funnelMetrics.js';
 import { getSignInMetrics } from '../../../src/services/signInMetrics.js';
 
@@ -363,6 +364,22 @@ describe('GET /internal/security/anomalies', () => {
         window: { from: start.toISOString(), to: end.toISOString() },
       }),
     );
+  });
+
+  it('leaves recovered sign-in failures and the decoy before a sign-up out of the feed', async () => {
+    (AuthEvent.findAndCountAll as any).mockResolvedValue({ rows: [], count: 0 });
+
+    await request(app).get('/internal/security/anomalies');
+
+    const options = (AuthEvent.findAndCountAll as any).mock.calls[0][0];
+    expect(options.where[Op.and]).toEqual([EXPECTED_FRICTION]);
+    expect(options.replacements).toEqual({
+      signInFailureTypes: expect.arrayContaining(['verify_otp_failed', 'totp_failed']),
+      signInSuccessTypes: expect.arrayContaining(['verify_otp_success', 'totp_success']),
+      recoveredFailureAllowance: 2,
+      decoyNoUserReason: 'No user found for identifier',
+      decoySignUpWindowMinutes: 10,
+    });
   });
 
   it('pages through a requested window and reports every match in total', async () => {

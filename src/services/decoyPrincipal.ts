@@ -38,6 +38,7 @@ const DECOY_CREDENTIAL_INFO = 'seamless-auth/decoy-credential';
 const DECOY_SHAPE_INFO = 'seamless-auth/decoy-shape';
 const DECOY_REGISTRATION_SEED_INFO = 'seamless-auth/decoy-registration-seed';
 const DECOY_REGISTRATION_TAG_INFO = 'seamless-auth/decoy-registration-tag';
+const LOOKUP_REF_INFO = 'seamless-auth/lookup-ref';
 
 /** A decoy subject derived from a guessable key is not a decoy, so production requires one. */
 function decoySecret() {
@@ -71,6 +72,21 @@ function formatAsUuidV4(bytes: Buffer) {
 }
 
 export type DecoyIdentifierType = 'email' | 'phone';
+
+/** The `login_failed` reason a decoy records when no account holds the identifier. */
+export const DECOY_NO_USER_REASON = 'No user found for identifier';
+
+/**
+ * A keyed digest of an identifier, recorded on a decoy `/login` and on `user_created` so
+ * the security feed can tell a lookup of an address that was then registered from one
+ * that never was. Keyed, so the audit trail and its exports do not carry a hash anyone
+ * can test addresses against.
+ */
+export function lookupRefFor(identifier: string, identifierType: DecoyIdentifierType) {
+  return derive(LOOKUP_REF_INFO, `${identifierType}:${identifier.toLowerCase()}`)
+    .subarray(0, 16)
+    .toString('hex');
+}
 
 /**
  * The subject a given unknown identifier always maps to.

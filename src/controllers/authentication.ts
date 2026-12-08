@@ -25,9 +25,11 @@ import { mintAccessToken } from '../services/accessTokenService.js';
 import { AuthEventService } from '../services/authEventService.js';
 import { hasBreakGlassCodeFactor } from '../services/breakGlassService.js';
 import {
+  DECOY_NO_USER_REASON,
   DecoyIdentifierType,
   decoyPrincipalForSubject,
   decoySubjectFor,
+  lookupRefFor,
 } from '../services/decoyPrincipal.js';
 import { getUserLockoutStatus } from '../services/lockoutPolicyService.js';
 import {
@@ -150,7 +152,7 @@ async function respondWithDecoy({
     attemptId,
     type: 'login_failed',
     req,
-    metadata: { reason, decoy: true },
+    metadata: { reason, decoy: true, lookupRef: lookupRefFor(identifier, identifierType) },
   });
 
   const subject = decoySubjectFor(identifier, identifierType);
@@ -283,7 +285,7 @@ export const login = async (req: Request, res: Response) => {
         identifier: decoyIdentifier,
         identifierType: identifierType!,
         userId: null,
-        reason: 'No user found for identifier',
+        reason: DECOY_NO_USER_REASON,
         passkeyAvailable,
       });
     }
