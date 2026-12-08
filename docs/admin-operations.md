@@ -510,7 +510,9 @@ covered.
   `user_created`, keyed digests of the identifier that cannot be reversed or tested against
   without the server's `DECOY_SUBJECT_SECRET`. A sign-up for any other address explains
   nothing, so unknown-identifier lookups that never lead to a registration of that address
-  stay listed. Requests to routes that do not exist, `GET /` included, are counted in
+  stay listed. Because the reference is stable per address, anyone reading the audit trail or an
+  export can link an earlier anonymous lookup to the account later registered under that
+  address. Rotating `DECOY_SUBJECT_SECRET` breaks that link for rows written afterwards. Requests to routes that do not exist, `GET /` included, are counted in
   the application log rather than recorded as events.
 
 ### Date windows

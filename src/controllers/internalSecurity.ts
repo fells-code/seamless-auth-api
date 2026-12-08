@@ -81,7 +81,8 @@ const DECOY_BEFORE_SIGN_UP = `
  * event log; only this feed and its total skip them.
  */
 export const EXPECTED_FRICTION = literal(
-  `NOT ((${RECOVERED_SIGN_IN_FAILURE}) OR (${DECOY_BEFORE_SIGN_UP}))`,
+  // COALESCE so a row the predicates cannot decide (a NULL somewhere) is listed, not dropped.
+  `NOT COALESCE((${RECOVERED_SIGN_IN_FAILURE}) OR (${DECOY_BEFORE_SIGN_UP}), false)`,
 );
 
 export const EXPECTED_FRICTION_REPLACEMENTS = {
