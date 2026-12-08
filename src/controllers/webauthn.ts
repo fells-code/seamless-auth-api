@@ -464,7 +464,7 @@ const generateWebAuthn = async (req: Request, res: Response) => {
   if (!authReq.attemptId) {
     await AuthEventService.log({
       userId: user.id,
-      type: 'login_failed',
+      type: 'webauthn_login_failed',
       req,
       metadata: { reason: 'Ephemeral token has no attempt id' },
     });
@@ -480,9 +480,11 @@ const generateWebAuthn = async (req: Request, res: Response) => {
     });
 
     if (!assertionCredentials || assertionCredentials.length === 0) {
+      // Not a lockout failure: anyone holding a pre-auth token for the address can ask for a
+      // credential id the account does not have, and must not be able to lock it out by doing so.
       await AuthEventService.log({
         userId: user.id,
-        type: 'login_failed',
+        type: 'webauthn_login_failed',
         req,
         metadata: { reason: prf ? 'No PRF-capable credentials' : 'No credentials' },
       });

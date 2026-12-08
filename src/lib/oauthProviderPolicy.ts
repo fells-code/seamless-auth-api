@@ -236,6 +236,9 @@ export function guardedRequest(url: URL, init: RequestInit, env: EnvSource): Pro
         method: init.method ?? 'GET',
         headers,
         lookup: guardedLookup(env),
+        // Not the global agent: it pools sockets by destination, not by the lookup that
+        // checked them, so a callout's socket could be reused without this request's checks.
+        agent: false,
         timeout: PROVIDER_TIMEOUT_MS,
         signal: init.signal ?? undefined,
       },

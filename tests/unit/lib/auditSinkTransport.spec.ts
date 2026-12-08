@@ -343,6 +343,13 @@ const RFC5424 =
   /^<(\d{1,3})>1 (\S+) (\S+) (\S+) - (\S+) (\[[^ ]+(?: [a-z]+="(?:[^"\\\]]|\\["\\\]])*")*\]) (.*)$/s;
 
 describe('syslog', () => {
+  it('refuses the issuer address and port before connecting', async () => {
+    const env = { NODE_ENV: 'development', ISSUER: 'http://127.0.0.1:6514' };
+    const attempt = await sendToSink(syslog(6514), chain(1).map(eventRecord), env);
+
+    expect(attempt.failure).toBe('refused');
+  });
+
   let tcp: TcpServer;
   let streams: Promise<Buffer>[];
 
