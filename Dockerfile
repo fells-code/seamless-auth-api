@@ -27,8 +27,8 @@ FROM node:24-slim AS admin-dashboard
 WORKDIR /dashboard
 
 ARG SEAMLESS_ADMIN_DASHBOARD_REPO=https://github.com/fells-code/seamless-auth-admin-dashboard.git
-# Dashboard release v0.14.0. The same-origin /console build has shipped since v0.2.0.
-ARG SEAMLESS_ADMIN_DASHBOARD_REF=df2a8b78f7a8eb7adeec67e900d89cbd1937c6dd
+# Dashboard release v0.15.0. The same-origin /console build has shipped since v0.2.0.
+ARG SEAMLESS_ADMIN_DASHBOARD_REF=15a960736558ee2f689aa5ece451a2427f0ed7e7
 
 RUN apt-get update && \
   apt-get install -y git python3 make g++ && \
