@@ -41,7 +41,7 @@ import { UniqueConstraintError } from 'sequelize';
 import { AuthEventService } from '../../../src/services/authEventService.js';
 import { User } from '../../../src/models/users.js';
 import { signEphemeralToken } from '../../../src/lib/token.js';
-import { registrationDecoySubjectFor } from '../../../src/services/decoyPrincipal.js';
+import { lookupRefFor, registrationDecoySubjectFor } from '../../../src/services/decoyPrincipal.js';
 import { getSystemConfig } from '../../../src/config/getSystemConfig.js';
 import { buildRegistrationRequest } from '../../factories/requestFactory.js';
 import {
@@ -431,6 +431,25 @@ describe('POST /registration/register', () => {
       expect(rows.find((row: any) => row.type === 'otp_success')).toMatchObject({
         metadata: { channel: 'email' },
       });
+    });
+
+    it('records a lookup reference for each address the new account holds', async () => {
+      (User.findOne as any).mockResolvedValue(null);
+
+      const user = buildUser({ phone: '+15555550100' });
+
+      (User.create as any).mockResolvedValue(user);
+
+      await request(app).post('/registration/register').send(buildRegistrationRequest());
+
+      const created = (AuthEventService.log as any).mock.calls
+        .map(([options]: [any]) => options)
+        .find((row: any) => row.type === 'user_created');
+
+      expect(created.metadata.lookupRefs).toEqual([
+        lookupRefFor(user.email, 'email'),
+        lookupRefFor('+15555550100', 'phone'),
+      ]);
     });
 
     it('records a refused send as otp_failed before answering 500', async () => {

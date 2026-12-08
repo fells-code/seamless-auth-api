@@ -25,6 +25,7 @@ import {
 import { AuthEvent } from '../../../src/models/authEvents';
 import { AuthFailure } from '../../../src/models/authFailures';
 import { AuthEventService } from '../../../src/services/authEventService';
+import { lookupRefFor } from '../../../src/services/decoyPrincipal';
 import { logoutCurrentSession } from '../../../src/controllers/authentication';
 import { resolveCurrentSession } from '../../../src/services/oidcAuthContext';
 import { recordProviderActivity } from '../../../src/services/oidcSigning';
@@ -531,7 +532,10 @@ describe('POST /login', () => {
       expect.objectContaining({
         type: 'login_failed',
         attemptId,
-        metadata: expect.objectContaining({ decoy: true }),
+        metadata: expect.objectContaining({
+          decoy: true,
+          lookupRef: lookupRefFor('nobody@example.com', 'email'),
+        }),
       }),
     );
     // Nothing is known about the subject of a decoy.

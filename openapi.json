@@ -14620,6 +14620,115 @@
         }
       }
     },
+    "/internal/metrics/lifetime": {
+      "get": {
+        "summary": "Lifetime metrics",
+        "description": "Totals since the deployment started counting. Kept by database triggers as rows are written, so audit retention and deleted users do not lower them. `countedSince` is the earliest row covered, which is later than the first day when retention pruned events before an upgrade.",
+        "tags": ["Internal"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "HTTP 200",
+            "content": {
+              "application/json": {
+                "example": {
+                  "countedSince": "string",
+                  "usersCreated": 0,
+                  "loginSuccess": 0,
+                  "loginFailed": 0,
+                  "successRate": 0,
+                  "otpUsage": 0,
+                  "passkeyUsage": 0,
+                  "events": 0
+                },
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "countedSince": { "type": "string", "nullable": true, "format": "date-time" },
+                    "usersCreated": { "type": "integer", "minimum": 0 },
+                    "loginSuccess": { "type": "integer", "minimum": 0 },
+                    "loginFailed": { "type": "integer", "minimum": 0 },
+                    "successRate": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "otpUsage": { "type": "integer", "minimum": 0 },
+                    "passkeyUsage": { "type": "integer", "minimum": 0 },
+                    "events": { "type": "integer", "minimum": 0 }
+                  },
+                  "required": [
+                    "countedSince",
+                    "usersCreated",
+                    "loginSuccess",
+                    "loginFailed",
+                    "successRate",
+                    "otpUsage",
+                    "passkeyUsage",
+                    "events"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "HTTP 403",
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "string",
+                  "error": "string",
+                  "fresh": true,
+                  "method": null,
+                  "verifiedAt": "string",
+                  "expiresAt": "string",
+                  "maxAgeSeconds": 0
+                },
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": { "type": "string" },
+                    "error": { "type": "string" },
+                    "fresh": { "type": "boolean" },
+                    "method": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": ["webauthn", "totp", null]
+                    },
+                    "verifiedAt": { "type": "string", "nullable": true },
+                    "expiresAt": { "type": "string", "nullable": true },
+                    "maxAgeSeconds": { "type": "number" }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "HTTP 429",
+            "content": {
+              "application/json": {
+                "example": { "message": "string", "error": "string" },
+                "schema": {
+                  "type": "object",
+                  "properties": { "message": { "type": "string" }, "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "HTTP 500",
+            "content": {
+              "application/json": {
+                "example": { "message": "string", "error": "string" },
+                "schema": {
+                  "type": "object",
+                  "properties": { "message": { "type": "string" }, "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/auth-events/grouped": {
       "get": {
         "summary": "Auth Event metrics grouped",

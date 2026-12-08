@@ -173,6 +173,17 @@ describe('createApp error handling', () => {
     expect(AuthEventService.log).not.toHaveBeenCalled();
     expect(getUnauthenticatedRefusalCounts()).toEqual({ unknown_route: 1 });
   });
+
+  // Uptime checks, link previews and scanners all request the root, so it must not land
+  // in the audit trail or the security feed as request_suspicious.
+  it.each(['get', 'head'] as const)('writes no audit event for %s /', async (method) => {
+    const res = await request(built)[method]('/');
+
+    expect(res.status).toBe(404);
+    expect(AuthEventService.requestSuspicious).not.toHaveBeenCalled();
+    expect(AuthEventService.requestSuspiciousContext).not.toHaveBeenCalled();
+    expect(AuthEventService.log).not.toHaveBeenCalled();
+  });
 });
 
 describe('TRUST_PROXY', () => {

@@ -17,7 +17,7 @@ import { reviewAccountMetadata } from '../lib/reviewAccounts.js';
 import { signEphemeralToken } from '../lib/token.js';
 import { User } from '../models/users.js';
 import { AuthEventService } from '../services/authEventService.js';
-import { registrationDecoySubjectFor } from '../services/decoyPrincipal.js';
+import { lookupRefFor, registrationDecoySubjectFor } from '../services/decoyPrincipal.js';
 import { DeliveryError } from '../services/deliveryError.js';
 import { AuthenticatedRequest } from '../types/types.js';
 import getLogger from '../utils/logger.js';
@@ -233,7 +233,13 @@ export const register = async (req: Request, res: Response) => {
         subjectEmail: user.email,
         type: 'user_created',
         req,
-        metadata: { reason: 'New user registation.' },
+        metadata: {
+          reason: 'New user registation.',
+          lookupRefs: [
+            lookupRefFor(normalizedEmail, 'email'),
+            ...(user.phone ? [lookupRefFor(user.phone, 'phone')] : []),
+          ],
+        },
       });
 
       token = await signEphemeralToken(user.id, attemptId);

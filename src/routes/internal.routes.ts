@@ -10,6 +10,7 @@ import {
   getAuthEventTimeseries,
   getFunnelMetricsSummary,
   getGroupedEventSummary,
+  getLifetimeMetricsSummary,
   getLoginStats,
   getSignInMetricsSummary,
 } from '../controllers/internalMetrics.js';
@@ -29,6 +30,7 @@ import {
   DashboardMetricsResponseSchema,
   FunnelMetricsResponseSchema,
   GroupedAuthEventSummaryResponseSchema,
+  LifetimeMetricsResponseSchema,
   LoginStatsResponseSchema,
   SecurityAnomaliesResponseSchema,
   SignInMetricsResponseSchema,
@@ -130,6 +132,25 @@ internalRouter.get(
     },
   },
   getDashboardMetrics,
+);
+
+internalRouter.get(
+  '/metrics/lifetime',
+  {
+    auth: 'access',
+    middleware: [requireAdmin('read')],
+    summary: 'Lifetime metrics',
+    description:
+      'Totals since the deployment started counting. Kept by database triggers as rows are written, so audit retention and deleted users do not lower them. `countedSince` is the earliest row covered, which is later than the first day when retention pruned events before an upgrade.',
+    tags: ['Internal'],
+    schemas: {
+      response: {
+        200: LifetimeMetricsResponseSchema,
+        500: ErrorSchema,
+      },
+    },
+  },
+  getLifetimeMetricsSummary,
 );
 
 internalRouter.get(

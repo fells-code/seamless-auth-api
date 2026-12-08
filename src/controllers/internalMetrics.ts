@@ -21,6 +21,7 @@ import {
   MetricsQuerySchema,
 } from '../schemas/internal.query.js';
 import { getFunnelMetrics } from '../services/funnelMetrics.js';
+import { getLifetimeMetrics } from '../services/lifetimeMetrics.js';
 import { getSignInMetrics } from '../services/signInMetrics.js';
 import getLogger from '../utils/logger.js';
 
@@ -327,5 +328,14 @@ export const getSignInMetricsSummary = async (req: Request, res: Response) => {
   } catch (err) {
     logger.error(`Failed to compute sign-in metrics: ${err}`);
     return res.status(500).json({ error: 'Failed to compute sign-in metrics' });
+  }
+};
+
+export const getLifetimeMetricsSummary = async (_req: Request, res: Response) => {
+  try {
+    return res.json(await getLifetimeMetrics());
+  } catch (err) {
+    logger.error(`Failed to read lifetime metrics: ${err}`);
+    return res.status(500).json({ error: 'Failed to read lifetime metrics' });
   }
 };
