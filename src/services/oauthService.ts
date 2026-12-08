@@ -118,6 +118,26 @@ export class OAuthProviderRetiredError extends Error {
   }
 }
 
+/**
+ * A revoked account signs in through no route, and OAuth was the one that did not check. An
+ * adapter that verifies access tokens locally would accept one minted here until it expired.
+ */
+export class OAuthAccountRevokedError extends Error {
+  readonly userId: string;
+
+  constructor(userId: string) {
+    super('This account cannot sign in');
+    this.name = 'OAuthAccountRevokedError';
+    this.userId = userId;
+  }
+}
+
+function assertNotRevoked(user: User) {
+  if (user.revoked) {
+    throw new OAuthAccountRevokedError(user.id);
+  }
+}
+
 async function assertProviderNotRetired(provider: OAuthProviderConfig, user: User) {
   const retiring = await findOrganizationsRetiringOAuthProvider(user.id, provider.id);
 
@@ -836,6 +856,7 @@ export async function resolveOAuthUser(provider: OAuthProviderConfig, profile: O
   if (existingIdentity) {
     const user = await User.findByPk(existingIdentity.userId);
     if (user) {
+      assertNotRevoked(user);
       await assertProviderNotRetired(provider, user);
       return user;
     }
@@ -852,6 +873,7 @@ export async function resolveOAuthUser(provider: OAuthProviderConfig, profile: O
 
     if (imported) {
       // Before claiming or linking, so a refused sign-in leaves the account as it was.
+      assertNotRevoked(imported);
       await assertProviderNotRetired(provider, imported);
       await claimUnverifiedAccount(imported, profile.emailVerified === true);
       await linkOAuthIdentity(provider, profile, imported);
@@ -881,6 +903,7 @@ export async function resolveOAuthUser(provider: OAuthProviderConfig, profile: O
   }
 
   if (user) {
+    assertNotRevoked(user);
     await assertProviderNotRetired(provider, user);
     await claimUnverifiedAccount(user, true);
   } else {

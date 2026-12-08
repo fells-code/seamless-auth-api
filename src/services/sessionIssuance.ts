@@ -13,7 +13,7 @@ import { Session, SessionAuthMethod } from '../models/sessions.js';
 import { computeSessionTimes, parseDurationToSeconds } from '../utils/utils.js';
 import { mintAccessToken } from './accessTokenService.js';
 import { AuthEventService } from './authEventService.js';
-import { enforceConcurrentSessionLimit } from './concurrentSessionPolicy.js';
+import { withConcurrentSessionSlot } from './concurrentSessionPolicy.js';
 import {
   type HookClaims,
   type LoginHookContext,
@@ -183,18 +183,11 @@ export async function issueSessionAndRespond(params: IssueSessionParams): Promis
     now,
   );
 
-  // Before the row exists, so the limit counts the session about to be created.
-  await enforceConcurrentSessionLimit({
-    userId: user.id,
-    limit: max_concurrent_sessions,
-    req,
-  });
-
-  const session = await Session.create({
+  const attributes = {
     userId: user.id,
     infraId: process.env.APP_ID!,
     organizationId,
-    mode: 'server',
+    mode: 'server' as const,
     refreshTokenLookup,
     userAgent: req.get('user-agent'),
     ipAddress: req.ip,
@@ -206,7 +199,14 @@ export async function issueSessionAndRespond(params: IssueSessionParams): Promis
     authMethods: recordAuthMethod(method, now, passkey),
     authTime: now,
     hookClaims,
-  });
+  };
+
+  // Room is made before the row exists, so the limit counts the session about to be created.
+  const session = await withConcurrentSessionSlot(
+    { userId: user.id, limit: max_concurrent_sessions, req },
+    (transaction) =>
+      transaction ? Session.create(attributes, { transaction }) : Session.create(attributes),
+  );
 
   const { token } = await mintAccessToken({
     session: { id: session.id, organizationId, recovery, hookClaims },

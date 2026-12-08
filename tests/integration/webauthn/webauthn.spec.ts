@@ -19,6 +19,7 @@ import { generateRefreshToken, signAccessToken } from '../../../src/lib/token';
 import { AuthEvent } from '../../../src/models/authEvents';
 import { AuthFailure } from '../../../src/models/authFailures';
 import { AuthEventService } from '../../../src/services/authEventService';
+import { isLockoutFailureType } from '../../../src/services/authFailureCounter';
 import {
   generateWebAuthn,
   registerWebAuthn,
@@ -1167,6 +1168,25 @@ describe('POST /webauthn/login/start', () => {
     const res = await request(app).post('/webauthn/login/start');
 
     expect(res.status).toBe(401);
+  });
+
+  // The pre-auth token comes from an address alone, and anyone can ask for a credential id the
+  // account does not have. Counted toward lockout, that let a stranger lock the owner out.
+  it('records a refused start as a passkey failure that does not count toward lockout', async () => {
+    (Credential.findAll as any).mockResolvedValue([buildCredential()]);
+
+    await request(app).post('/webauthn/login/start').send({ credentialId: 'not-on-the-account' });
+
+    expect(AuthEventService.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'webauthn_login_failed',
+        metadata: { reason: 'No credentials' },
+      }),
+    );
+    expect(isLockoutFailureType('webauthn_login_failed')).toBe(false);
+    expect(AuthEventService.log).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'login_failed' }),
+    );
   });
 
   it('returns challenge', async () => {

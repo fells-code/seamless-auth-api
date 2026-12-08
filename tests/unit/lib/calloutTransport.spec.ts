@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  assertCalloutAddress,
   CALLOUT_PRIVATE_HOSTS_ENV,
   CalloutError,
   calloutHostProblem,
@@ -83,6 +84,24 @@ describe('calloutUrlProblem', () => {
     expect(calloutUrlProblem('http://169.254.169.254/', development)).toContain('never reachable');
   });
 
+  it.each(['https://auth.example.com./hooks', 'https://AUTH.example.com/hooks'])(
+    'refuses another spelling of the issuer host (%s)',
+    (url) => {
+      expect(calloutUrlProblem(url, production)).toBe('must not point at this server');
+    },
+  );
+
+  it('refuses the issuer host with several trailing dots', () => {
+    expect(calloutUrlProblem('https://auth.example.com../hooks', production)).toBe(
+      'must not point at this server',
+    );
+  });
+
+  it('matches a listed private host written with a trailing dot', () => {
+    const env = { ...production, [CALLOUT_PRIVATE_HOSTS_ENV]: '10.0.0.5.' };
+    expect(calloutUrlProblem('https://10.0.0.5/hook', env)).toBeNull();
+  });
+
   it('refuses a missing host', () => {
     expect(calloutHostProblem('', production)).toBe('has no host');
   });
@@ -93,10 +112,12 @@ describe('calloutUrlProblem', () => {
 });
 
 describe('calloutLookup', () => {
-  function resolve(hostname: string, env: Record<string, string>, all = false) {
+  function resolve(hostname: string, env: Record<string, string>, all = false, port?: number) {
     return new Promise<{ error: Error | null; address: unknown }>((done) =>
-      (calloutLookup(env) as any)(hostname, { all }, (error: Error | null, address: unknown) =>
-        done({ error, address }),
+      (calloutLookup(env, port) as any)(
+        hostname,
+        { all },
+        (error: Error | null, address: unknown) => done({ error, address }),
       ),
     );
   }
@@ -121,7 +142,7 @@ describe('calloutLookup', () => {
   });
 
   it('returns every address when asked for all of them', async () => {
-    const { error, address } = await resolve('localhost', development, true);
+    const { error, address } = await resolve('localhost', development, true, 4000);
 
     expect(error).toBeNull();
     expect(Array.isArray(address)).toBe(true);
@@ -140,6 +161,32 @@ describe('calloutLookup', () => {
     expect(result.error === null || result.error instanceof Error).toBe(true);
   });
 
+  // Another name for the API, on the address and port ISSUER resolves to.
+  it('refuses a name that resolves to the issuer address and port', async () => {
+    const { error } = await resolve('localhost', development, false, 5312);
+
+    expect(error).toBeInstanceOf(CalloutError);
+    expect((error as CalloutError).message).toContain('must not point at this server');
+  });
+
+  it('refuses a name on an issuer address when no port is given', async () => {
+    const { error } = await resolve('localhost', development);
+
+    expect(error).toBeInstanceOf(CalloutError);
+  });
+
+  it('admits a name on the issuer address but another port', async () => {
+    const { error } = await resolve('localhost', development, false, 4000);
+
+    expect(error).toBeNull();
+  });
+
+  it('admits a name when the issuer does not resolve or is not set', async () => {
+    const unresolvable = { NODE_ENV: 'development', ISSUER: 'http://does-not-exist.invalid:5313' };
+    expect((await resolve('localhost', unresolvable, false, 5313)).error).toBeNull();
+    expect((await resolve('localhost', { NODE_ENV: 'development' }, false, 5313)).error).toBeNull();
+  });
+
   it('passes a DNS failure through', async () => {
     const { error } = await resolve('does-not-exist.invalid', development);
 
@@ -148,8 +195,73 @@ describe('calloutLookup', () => {
   });
 });
 
+describe('assertCalloutAddress', () => {
+  const issuer = { NODE_ENV: 'development', ISSUER: 'http://127.0.0.1:5312' };
+
+  it.each(['127.0.0.1', '[::ffff:127.0.0.1]', '::ffff:7f00:1'])(
+    'refuses %s on the issuer port',
+    async (host) => {
+      await expect(assertCalloutAddress(host, 5312, issuer)).rejects.toBeInstanceOf(CalloutError);
+    },
+  );
+
+  it('treats loopback as one address when the issuer is on loopback', async () => {
+    await expect(assertCalloutAddress('127.0.0.2', 5312, issuer)).rejects.toBeInstanceOf(
+      CalloutError,
+    );
+  });
+
+  it('refuses loopback on the port this process listens on, whatever the issuer', async () => {
+    const elsewhere = { NODE_ENV: 'development', ISSUER: 'https://auth.example.com', PORT: '7000' };
+    await expect(assertCalloutAddress('::1', 7000, elsewhere)).rejects.toBeInstanceOf(CalloutError);
+    await expect(assertCalloutAddress('::1', 7001, elsewhere)).resolves.toBeUndefined();
+  });
+
+  it('admits the issuer address on another port', async () => {
+    await expect(assertCalloutAddress('127.0.0.1', 4000, issuer)).resolves.toBeUndefined();
+  });
+
+  // Edge networks put unrelated sites on one public address, so a match there means nothing.
+  it('does not compare public addresses', async () => {
+    const publicIssuer = { NODE_ENV: 'production', ISSUER: 'https://93.184.216.34' };
+    await expect(assertCalloutAddress('93.184.216.34', 443, publicIssuer)).resolves.toBeUndefined();
+  });
+
+  it('leaves names to calloutLookup', async () => {
+    await expect(assertCalloutAddress('localhost', 5312, development)).resolves.toBeUndefined();
+  });
+});
+
 describe('calloutRequest', () => {
   const base = { timeoutMs: 2000, maxResponseBytes: 1024 };
+
+  it('refuses the issuer address and port before connecting', async () => {
+    let reached = false;
+    const port = await serve((req, res) => {
+      reached = true;
+      res.end('ok');
+    });
+    const env = { NODE_ENV: 'development', ISSUER: `http://localhost:${port}` };
+
+    expect(await failureOf(calloutRequest(`http://127.0.0.1:${port}/hook`, base, env))).toBe(
+      'refused',
+    );
+    expect(reached).toBe(false);
+  });
+
+  it('opens a connection of its own for every request', async () => {
+    const connections = new Set<unknown>();
+    const port = await serve((req, res) => {
+      connections.add(req.socket);
+      res.setHeader('connection', 'keep-alive');
+      res.end('ok');
+    });
+
+    await calloutRequest(`http://127.0.0.1:${port}/a`, base, development);
+    await calloutRequest(`http://127.0.0.1:${port}/b`, base, development);
+
+    expect(connections.size).toBe(2);
+  });
 
   it('posts the body and returns the status, headers and body', async () => {
     let received = '';

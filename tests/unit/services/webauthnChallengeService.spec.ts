@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WebAuthnChallenge } from '../../../src/models/webauthnChallenges';
@@ -34,6 +35,23 @@ describe('issueChallenge', () => {
       attemptId: null,
       expiresAt: new Date(NOW.getTime() + CHALLENGE_TTL_SECONDS * 1000),
     });
+  });
+
+  // Only a live row is ever read, and every start used to leave one behind for good.
+  it("drops the user's spent and expired challenges", async () => {
+    (WebAuthnChallenge.create as any).mockResolvedValue({});
+
+    await issueChallenge({ userId: 'user-1', purpose: 'login', challenge: 'abc', now: NOW });
+
+    expect(WebAuthnChallenge.destroy).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        [Op.or]: [{ consumedAt: { [Op.ne]: null } }, { expiresAt: { [Op.lte]: NOW } }],
+      },
+    });
+    expect((WebAuthnChallenge.destroy as any).mock.invocationCallOrder[0]).toBeLessThan(
+      (WebAuthnChallenge.create as any).mock.invocationCallOrder[0],
+    );
   });
 
   it('spends anything still outstanding for the same flow', async () => {

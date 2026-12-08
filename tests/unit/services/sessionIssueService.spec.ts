@@ -33,7 +33,7 @@ vi.mock('../../../src/services/organizationService.js', () => ({
 }));
 
 vi.mock('../../../src/services/concurrentSessionPolicy.js', () => ({
-  enforceConcurrentSessionLimit: vi.fn(),
+  withConcurrentSessionSlot: vi.fn((_params: unknown, create: () => unknown) => create()),
 }));
 
 vi.mock('../../../src/services/loginHookService.js', async (importOriginal) => {
@@ -55,7 +55,7 @@ import {
   signAccessToken,
 } from '../../../src/lib/token.js';
 import { Session } from '../../../src/models/sessions.js';
-import { enforceConcurrentSessionLimit } from '../../../src/services/concurrentSessionPolicy.js';
+import { withConcurrentSessionSlot } from '../../../src/services/concurrentSessionPolicy.js';
 import { runLoginHook } from '../../../src/services/loginHookService.js';
 import { revokeSessionChain } from '../../../src/services/sessionService.js';
 import { getDefaultOrganizationIdForUser } from '../../../src/services/organizationService.js';
@@ -512,15 +512,28 @@ describe('concurrent session limit', () => {
 
     await issueSessionAndRespond({ user: mockUser, req: mockReq(), res: mockRes() });
 
-    expect(enforceConcurrentSessionLimit).toHaveBeenCalledWith(
+    expect(withConcurrentSessionSlot).toHaveBeenCalledWith(
       expect.objectContaining({ userId: mockUser.id, limit: 3 }),
+      expect.any(Function),
     );
 
-    // Ordering is the point: the limit counts the session about to exist, so it
-    // has to run before the row is created.
-    const evictionOrder = (enforceConcurrentSessionLimit as any).mock.invocationCallOrder[0];
+    // The slot is what creates the row, so the limit counts the session about to exist.
+    const slotOrder = (withConcurrentSessionSlot as any).mock.invocationCallOrder[0];
     const createOrder = (Session.create as any).mock.invocationCallOrder[0];
-    expect(evictionOrder).toBeLessThan(createOrder);
+    expect(slotOrder).toBeLessThan(createOrder);
+  });
+
+  it('creates the session inside the transaction the slot holds', async () => {
+    const transaction = { id: 'tx' };
+    (withConcurrentSessionSlot as any).mockImplementationOnce(
+      (_params: unknown, create: (tx: unknown) => unknown) => create(transaction),
+    );
+
+    await issueSessionAndRespond({ user: mockUser, req: mockReq(), res: mockRes() });
+
+    expect(Session.create).toHaveBeenCalledWith(expect.objectContaining({ userId: mockUser.id }), {
+      transaction,
+    });
   });
 
   it('adds extraFields to the response', async () => {
@@ -561,8 +574,9 @@ describe('concurrent session limit', () => {
   it('passes no limit through when the deployment has not set one', async () => {
     await issueSessionAndRespond({ user: mockUser, req: mockReq(), res: mockRes() });
 
-    expect(enforceConcurrentSessionLimit).toHaveBeenCalledWith(
+    expect(withConcurrentSessionSlot).toHaveBeenCalledWith(
       expect.objectContaining({ limit: null }),
+      expect.any(Function),
     );
   });
 });
@@ -615,7 +629,7 @@ describe('login hooks', () => {
       message: 'Your account is on hold.',
     });
     expect(runLoginHook).toHaveBeenCalledTimes(1);
-    expect(enforceConcurrentSessionLimit).not.toHaveBeenCalled();
+    expect(withConcurrentSessionSlot).not.toHaveBeenCalled();
     expect(Session.create).not.toHaveBeenCalled();
     expect(signAccessToken).not.toHaveBeenCalled();
   });

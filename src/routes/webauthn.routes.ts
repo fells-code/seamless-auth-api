@@ -15,6 +15,7 @@ import {
   verifyWebAuthnRegistration,
 } from '../controllers/webauthn.js';
 import { createRouter } from '../lib/createRouter.js';
+import { webauthnLoginIdentityLimiter, webauthnLoginIpLimiter } from '../middleware/rateLimit.js';
 import { requireFactorEnrollmentProof } from '../middleware/requireFactorEnrollmentProof.js';
 import { CredentialUpdateResponseSchema } from '../schemas/credential.responses.js';
 import { ErrorSchema, InternalErrorSchema } from '../schemas/generic.responses.js';
@@ -98,6 +99,7 @@ webauthnRouter.post(
     summary: 'Start WebAuthn login',
     decoy: decoyStartWebAuthnLogin,
     tags: ['WebAuthn'],
+    middleware: [webauthnLoginIpLimiter, webauthnLoginIdentityLimiter],
 
     schemas: {
       body: WebAuthnAssertionStartSchema,
@@ -121,6 +123,7 @@ webauthnRouter.post(
     summary: 'Finish WebAuthn login',
     decoy: decoyFinishWebAuthnLogin,
     tags: ['WebAuthn'],
+    middleware: [webauthnLoginIpLimiter, webauthnLoginIdentityLimiter],
 
     schemas: {
       body: WebAuthnLoginFinishSchema,
