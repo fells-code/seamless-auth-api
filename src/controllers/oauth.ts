@@ -22,6 +22,7 @@ import {
   getEnabledOAuthProviders,
   getOAuthProvider,
   isOidcProvider,
+  OAuthAccountRevokedError,
   OAuthProfileError,
   oauthProfileFromIdToken,
   OAuthProviderRetiredError,
@@ -220,6 +221,19 @@ export async function finishOAuthLogin(req: RouteRequest, res: Response) {
       },
     });
   } catch (error) {
+    if (error instanceof OAuthAccountRevokedError) {
+      await AuthEventService.log({
+        userId: error.userId,
+        type: 'oauth_login_failed',
+        req,
+        metadata: { providerId: provider.id, reason: 'account_revoked' },
+      });
+
+      // Answered like the other refusals of an account that may not use this method, which
+      // keeps the response contract and the OAuth error codes unchanged.
+      return res.status(403).json({ error: 'login_method_disabled' });
+    }
+
     if (error instanceof OAuthProviderRetiredError) {
       await AuthEventService.log({
         userId: error.userId,
