@@ -155,6 +155,7 @@
     { "method": "GET", "path": "/internal/auth-events/timeseries", "credential": "access" },
     { "method": "GET", "path": "/internal/metrics/dashboard", "credential": "access" },
     { "method": "GET", "path": "/internal/metrics/funnel", "credential": "access" },
+    { "method": "GET", "path": "/internal/metrics/lifetime", "credential": "access" },
     { "method": "GET", "path": "/internal/metrics/sign-ins", "credential": "access" },
     { "method": "GET", "path": "/internal/security/anomalies", "credential": "access" },
     {

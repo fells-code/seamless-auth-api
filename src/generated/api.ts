@@ -13443,6 +13443,132 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/internal/metrics/lifetime': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Lifetime metrics
+     * @description Totals since the deployment started counting. Kept by database triggers as rows are written, so audit retention and deleted users do not lower them. `countedSince` is the earliest row covered, which is later than the first day when retention pruned events before an upgrade.
+     */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description HTTP 200 */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            /**
+             * @example {
+             *       "countedSince": "string",
+             *       "usersCreated": 0,
+             *       "loginSuccess": 0,
+             *       "loginFailed": 0,
+             *       "successRate": 0,
+             *       "otpUsage": 0,
+             *       "passkeyUsage": 0,
+             *       "events": 0
+             *     }
+             */
+            'application/json': {
+              /** Format: date-time */
+              countedSince: string | null;
+              usersCreated: number;
+              loginSuccess: number;
+              loginFailed: number;
+              successRate: number;
+              otpUsage: number;
+              passkeyUsage: number;
+              events: number;
+            };
+          };
+        };
+        /** @description HTTP 403 */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            /**
+             * @example {
+             *       "message": "string",
+             *       "error": "string",
+             *       "fresh": true,
+             *       "method": null,
+             *       "verifiedAt": "string",
+             *       "expiresAt": "string",
+             *       "maxAgeSeconds": 0
+             *     }
+             */
+            'application/json': {
+              message?: string;
+              error: string;
+              fresh?: boolean;
+              /** @enum {string|null} */
+              method?: 'webauthn' | 'totp' | null;
+              verifiedAt?: string | null;
+              expiresAt?: string | null;
+              maxAgeSeconds?: number;
+            };
+          };
+        };
+        /** @description HTTP 429 */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            /**
+             * @example {
+             *       "message": "string",
+             *       "error": "string"
+             *     }
+             */
+            'application/json': {
+              message?: string;
+              error: string;
+            };
+          };
+        };
+        /** @description HTTP 500 */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            /**
+             * @example {
+             *       "message": "string",
+             *       "error": "string"
+             *     }
+             */
+            'application/json': {
+              message?: string;
+              error: string;
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/internal/auth-events/grouped': {
     parameters: {
       query?: never;

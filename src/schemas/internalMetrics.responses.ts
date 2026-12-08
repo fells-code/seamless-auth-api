@@ -112,3 +112,21 @@ export const SignInMetricsResponseSchema = z.object({
   }),
   breakdown: z.array(SignInBreakdownRowSchema),
 });
+
+export const LifetimeMetricsResponseSchema = z.object({
+  /**
+   * The earliest row any total covers. Later than the deployment's first day when audit
+   * retention pruned events before the totals were started. Null before anything is counted.
+   */
+  countedSince: z.string().datetime().nullable(),
+  /** Every user ever created, by any path. Deleting a user does not lower it. */
+  usersCreated: Count,
+  loginSuccess: Count,
+  loginFailed: Count,
+  /** `loginSuccess / (loginSuccess + loginFailed)`, zero when there is nothing to measure. */
+  successRate: z.number().min(0).max(1),
+  otpUsage: Count,
+  passkeyUsage: Count,
+  /** Every audit event ever recorded, of any type. */
+  events: Count,
+});
