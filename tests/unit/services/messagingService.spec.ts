@@ -20,8 +20,11 @@ const createDirectEmailTransportMock = vi.fn(() => ({
 const createDirectSmsTransportMock = vi.fn(() => ({ name: 'sms', send: smsTransportSendMock }));
 
 vi.unmock('../../../src/services/messagingService');
+const magicLinkAppSchemesMock = vi.fn((_uris: string[]) => [] as string[]);
+
 vi.mock('../../../src/config/directMessaging', () => ({
   createDirectAuthMessagingService: createDirectAuthMessagingServiceMock,
+  magicLinkAppSchemes: magicLinkAppSchemesMock,
   createDirectEmailTransport: createDirectEmailTransportMock,
   createDirectSmsTransport: createDirectSmsTransportMock,
 }));
@@ -84,7 +87,7 @@ describe('messagingService', () => {
 
     await expect(sendOTPEmail('test@example.com', '123456')).resolves.toBeUndefined();
 
-    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledWith('Seamless Auth Test');
+    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledWith('Seamless Auth Test', []);
     expect(sendOtpEmailMock).toHaveBeenCalledWith({
       to: 'test@example.com',
       token: '123456',
@@ -97,7 +100,7 @@ describe('messagingService', () => {
     const { sendOTPEmail } = await import('../../../src/services/messagingService');
 
     await expect(sendOTPEmail('test@example.com', '123')).resolves.toBeUndefined();
-    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledWith('Seamless Auth Test');
+    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledWith('Seamless Auth Test', []);
   });
 
   it('propagates production email delivery failures', async () => {
@@ -249,5 +252,41 @@ describe('messagingService', () => {
 
     expect(canSendNoticeDirectly('email')).toBe(true);
     expect(canSendNoticeDirectly('phone')).toBe(false);
+  });
+
+  it('passes the magic link app schemes and rebuilds when they change', async () => {
+    process.env.NODE_ENV = 'production';
+    const { getSystemConfig } = await import('../../../src/config/getSystemConfig');
+    const redirectUris = ['https://app.example.com/verify-magiclink', 'myapp://auth'];
+    vi.mocked(getSystemConfig).mockResolvedValue({
+      app_name: 'Seamless Auth Test',
+      magic_link_redirect_uris: redirectUris,
+    } as never);
+    magicLinkAppSchemesMock.mockReturnValue(['myapp']);
+
+    const { sendMagicLinkEmail } = await import('../../../src/services/messagingService');
+
+    await sendMagicLinkEmail('test@example.com', 'token', 'myapp://auth?token=t#code=c');
+    await sendMagicLinkEmail('test@example.com', 'token', 'myapp://auth?token=t#code=c');
+
+    expect(magicLinkAppSchemesMock).toHaveBeenCalledWith(redirectUris);
+    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledTimes(1);
+    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledWith('Seamless Auth Test', [
+      'myapp',
+    ]);
+
+    magicLinkAppSchemesMock.mockReturnValue(['myapp', 'otherapp']);
+    await sendMagicLinkEmail('test@example.com', 'token', 'otherapp://auth?token=t#code=c');
+
+    expect(createDirectAuthMessagingServiceMock).toHaveBeenCalledTimes(2);
+    expect(createDirectAuthMessagingServiceMock).toHaveBeenLastCalledWith('Seamless Auth Test', [
+      'myapp',
+      'otherapp',
+    ]);
+
+    vi.mocked(getSystemConfig).mockReset();
+    vi.mocked(getSystemConfig).mockResolvedValue({ app_name: 'Seamless Auth Test' } as never);
+    magicLinkAppSchemesMock.mockReset();
+    magicLinkAppSchemesMock.mockReturnValue([]);
   });
 });

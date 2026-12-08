@@ -10,6 +10,7 @@ import {
   createDirectAuthMessagingService,
   createDirectEmailTransport,
   createDirectSmsTransport,
+  magicLinkAppSchemes,
 } from '../config/directMessaging.js';
 import { getSystemConfig } from '../config/getSystemConfig.js';
 import getLogger from '../utils/logger.js';
@@ -30,19 +31,21 @@ function shouldBypassDirectMessaging() {
 
 // Built once and reused. Each construction builds a provider client per channel, so
 // doing it per message threw away connection reuse and re-read configuration on every
-// OTP. Keyed on app_name, which is the only input, so a config change still takes
-// effect on the next send.
-let cachedService: { appName: string; service: AuthMessagingService } | null = null;
+// OTP. Keyed on app_name and the magic link app schemes, its only inputs, so a config
+// change still takes effect on the next send.
+let cachedService: { key: string; service: AuthMessagingService } | null = null;
 
 async function getMessagingService() {
-  const { app_name } = await getSystemConfig();
+  const { app_name, magic_link_redirect_uris } = await getSystemConfig();
+  const appLinkSchemes = magicLinkAppSchemes(magic_link_redirect_uris ?? []);
+  const key = JSON.stringify([app_name, appLinkSchemes]);
 
-  if (cachedService?.appName === app_name) {
+  if (cachedService?.key === key) {
     return cachedService.service;
   }
 
-  const service = createDirectAuthMessagingService(app_name);
-  cachedService = { appName: app_name, service };
+  const service = createDirectAuthMessagingService(app_name, appLinkSchemes);
+  cachedService = { key, service };
 
   return service;
 }
