@@ -615,6 +615,7 @@ describe('POST /registration/phone/verify', () => {
   });
 
   it('refuses a number another account has already verified with 409', async () => {
+    (OneTimeCode.count as any).mockResolvedValue(1);
     (verifyPhoneOTP as any).mockRejectedValue(
       new Error('Failed to update user verification via phone OTP', {
         cause: new UniqueConstraintError({}),
