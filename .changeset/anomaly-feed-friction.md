@@ -1,5 +1,0 @@
----
-'seamless-auth-api': patch
----
-
-The security anomaly feed (`GET /internal/security/anomalies`) no longer lists ordinary sign-in friction. A sign-in failure is left out when its attempt went on to succeed after no more than two failures, so a mistyped one-time code followed by the right one is not flagged. Attempts that never succeed, failures with no attempt id, and attempts with three or more failures are still listed in full. The decoy `login_failed` that `/login` records for an unknown identifier is left out when that same email or phone number is registered within 10 minutes, so a client that tries sign-in before sign-up no longer looks like a probe. A sign-up for a different address explains nothing, so unknown-identifier lookups stay visible. To match the two, the decoy `login_failed` now records `metadata.lookupRef` and `user_created` records `metadata.lookupRefs`: keyed digests of the identifier under `DECOY_SUBJECT_SECRET`. These keys are additive. `total` follows the same rules, the response shape is unchanged, and every event is still recorded.

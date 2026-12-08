@@ -1,5 +1,54 @@
 # seamless-auth-api
 
+## 0.25.0
+
+### Minor Changes
+
+- 5487879: Adds `GET /internal/metrics/lifetime` (admin read) for lifetime totals: users created, sign-in successes and failures, success rate, OTP codes sent, passkey sign-ins, and every audit event recorded. A new migration adds the `lifetime_totals` table, which database triggers move forward on every insert into `auth_events` and `users`, so audit retention and deleted users do not lower the figures. The application role needs no write access to it, and any direct write, delete or truncate is refused. Totals start from the rows present when the migration runs, and `countedSince` reports the earliest row covered, so a deployment that pruned events before upgrading is not told it is seeing all time.
+- 94f00b5: One-time codes are now stored per sign-in or registration attempt instead of in a single slot on the user.
+
+  Before, every email and phone code for an account lived in one pair of columns on `users`. Starting a flow for an address replaced the code the owner was waiting on, and a recovery resume wrote its code over the open request's. Now:
+
+  - A new `one_time_codes` table holds each code hashed, keyed by user, channel and the attempt that asked for it (the ephemeral token's attempt, or the access session). Sending again for the same attempt replaces only that attempt's code.
+  - **Breaking:** a code verifies only on the attempt that requested it. A client that starts a new attempt (a second `POST /login`, for example) must send a new code on that attempt rather than submit one sent to the earlier one.
+  - A code also verifies only while the account still holds the address it was sent to.
+  - Spending a code and applying the verification happen under a lock on the user row, so a verification and an account claim racing each other can no longer act on a stale copy of the account. Magic link and OAuth claims take the same lock.
+  - Claiming an unverified account (by email code, magic link or OAuth) drops the codes other attempts requested before the address was proven.
+  - Account recovery always opens its own `awaiting_code` request. A resume records the request it resumes (`resumesRequestId`) and no longer replaces the owner's code on it.
+
+  The migration adds the table and the column. The old code columns on `users` stay in place and are no longer read, so an instance on the previous release keeps working during a rolling deploy. A code sent by the previous release does not verify on this one; it expires within five minutes and a new one can be sent. A recovery resume started on this release but verified on an instance still running the previous one opens a new recovery request instead of resuming, which only restarts the delay.
+
+- 9f08553: Phone numbers are now unique only once verified, and `POST /registration/phone` no longer answers 409.
+
+  Before, a unique constraint covered every row. Registering a stranger's number on an account, without proving it, kept the number's owner from ever adding it. The 409 from `POST /registration/phone` also told any signed-in caller whether a number was registered. Now:
+
+  - A migration replaces the `users_phone_key` unique constraint with a unique index on `phone` where `phone_verified` is true. Any number of unverified accounts may hold the same number. Verifying it claims it.
+  - `POST /registration/register` drops a supplied phone only when another account has verified it.
+  - **Breaking:** `POST /registration/phone` sends a code whether or not another account holds the number, and no longer answers 409.
+  - `POST /registration/phone` is now also limited per destination number, at four times `flow_rate_limits.otp.perIdentity` per window. Without the 409, that limit is what bounds how many codes other accounts can send to one number.
+  - User import treats a number as taken only when another account has verified it.
+  - `PATCH /admin/users/{userId}` answers 409 instead of 500 when another account already holds the email or has verified the phone.
+  - **Breaking:** `POST /registration/phone/verify` and `POST /otp/verify-phone-otp` answer 409 (`Phone number in use`) when another account has already verified the number. That is the only point where it shows, and only to someone who has just proven they hold the phone.
+
+  The down migration restores the full unique constraint and fails if two accounts hold the same number.
+
+### Patch Changes
+
+- d79f169: The security anomaly feed (`GET /internal/security/anomalies`) no longer lists ordinary sign-in friction. A sign-in failure is left out when its attempt went on to succeed after no more than two failures, so a mistyped one-time code followed by the right one is not flagged. Attempts that never succeed, failures with no attempt id, and attempts with three or more failures are still listed in full. The decoy `login_failed` that `/login` records for an unknown identifier is left out when that same email or phone number is registered within 10 minutes, so a client that tries sign-in before sign-up no longer looks like a probe. A sign-up for a different address explains nothing, so unknown-identifier lookups stay visible. To match the two, the decoy `login_failed` now records `metadata.lookupRef` and `user_created` records `metadata.lookupRefs`: keyed digests of the identifier under `DECOY_SUBJECT_SECRET`. These keys are additive. `total` follows the same rules, the response shape is unchanged, and every event is still recorded.
+- 4902379: The concurrent session limit (`max_concurrent_sessions`) now evicts the sign-in that started first, rather than the session row created first. A refresh writes a new row, so a session that refreshed often used to look newest and was never the one evicted. Eviction is now conditional on the row still being the head of its chain, and follows a refresh that rotated it so the replacement is evicted instead. Counting, evicting and creating a session now hold a per-user lock, so parallel sign-ins can no longer each count the same sessions and leave the user above the limit. A refresh that has inserted its replacement but not yet claimed it counts as one sign-in. With no limit configured, nothing is locked.
+- 4bf002c: The admin console served at `/console` is now dashboard v0.15.0. Since 0.24.0 this API holds every magic link until it is confirmed with the code from the link's fragment, and the v0.14.0 console confirmed with the token alone: a link opened on the device that asked for it showed the other-device prompt, and approving it failed with `400`. v0.15.0 reads the code, confirms at once on the same device, and sends the code with an other-device approval. It also shows the lifetime totals from `GET /internal/metrics/lifetime` on the overview.
+- 0505e34: Removing a passkey with `DELETE /users/credentials` now signs out every other session on the account. The session that made the request is kept, since it has just passed a step-up. A passkey is usually removed because its device is lost or no longer trusted, and a session signed in from that device used to stay valid until it expired. The `credentials_deleted` audit event records how many sessions were ended, and each one is revoked with the reason `credential_deleted`. Access tokens a server adapter verifies locally still last until they expire.
+- 4b3a1b3: Magic links to a native-app target in `magic_link_redirect_uris`, such as `myapp://auth`, are now delivered by direct messaging. The API passes the app schemes from that list to `@seamless-auth/messaging`, which only sends `http:` and `https:` links otherwise; before, these links were accepted and then failed to send. An entry whose scheme a browser or mail client handles itself, such as `javascript:` or `data:`, is left out with a warning, and links to it are not sent.
+- 711f449: Depend on `@seamless-auth/messaging`, `@seamless-auth/messaging-aws` and `@seamless-auth/messaging-twilio` `^0.3.2`. Direct email delivery now HTML-escapes the app name, code and link in the built-in templates and checks its inputs more strictly: the app name must be a single line, sender and recipient addresses must be a single well-formed address (bare or `Name <address>`), and sign-in and magic links must be `http:` or `https:`. A deployment whose app name or sender address breaks these rules will see sends refused until the value is corrected.
+- 6370254: Callouts and OAuth provider requests each open a connection of their own instead of sharing Node's keep-alive pool, so the connect-time checks for `CALLOUT_PRIVATE_HOSTS` and `OAUTH_PROVIDER_PRIVATE_HOSTS` always run for the request they guard. A callout host is now compared with the `ISSUER` host without case or a trailing dot, and a callout to a private or loopback address and port the `ISSUER` host resolves to is refused as pointing at the API itself. The version on `/health/version` and the adapter manifest stays public; `docs/security-posture.md` records why.
+- 8470a21: Secrets named by configuration can now be pinned to the hosts they may be sent to. Set `<NAME>_HOSTS` (for example `GOOGLE_CLIENT_SECRET_HOSTS=oauth2.googleapis.com`) and an OAuth provider whose token endpoint, or an OTLP audit sink whose endpoint, is not among those hosts is refused, when written where the endpoint is known and always before each token exchange or send. Pinning is recommended in production. An unpinned secret is still sent, and production logs a warning naming its variable once.
+- ac18916: Tightens three sign-in flows.
+
+  - `POST /webauthn/login/start` and `POST /webauthn/login/finish` are now rate limited per attempt (10 per window) and per address (ten times `flow_rate_limits.otp.perIp`, 100 by default). `GET /magic-link/check` is limited per attempt (300 per window, enough to poll every few seconds for the whole life of a link). These use the `flow_rate_limits` window. Before, only the global limiter applied. No cap spans an account's attempts: a pre-auth token comes from an address alone, so a stranger could spend that cap to block the owner.
+  - A passkey sign-in start that matches no credential on the account is now recorded as `webauthn_login_failed` instead of `login_failed`, so it no longer counts toward account lockout. Anyone holding a pre-auth token for an address could otherwise lock its owner out by asking for a credential id the account does not have.
+  - Issuing a WebAuthn challenge now deletes the user's spent and expired challenge rows. Before, every ceremony start left a row behind permanently.
+  - OAuth sign-in now refuses an account whose `revoked` flag is set, answering 403 `login_method_disabled`, before claiming or linking it. It was the one sign-in route that did not check the flag.
+
 ## 0.24.3
 
 ### Patch Changes
