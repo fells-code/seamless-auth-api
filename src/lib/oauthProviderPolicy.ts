@@ -15,6 +15,7 @@ import { missingOAuthProviderEndpoints } from '@seamless-auth/types';
 import type { OAuthProviderConfig } from '../schemas/systemConfig.schema.js';
 import { inList, neverReachable, nonPublic, unmapIPv4 } from './outboundAddress.js';
 import { sendProviderRequest } from './providerTransport.js';
+import { secretHostProblem } from './secretHostPins.js';
 
 type EnvSource = Record<string, string | undefined>;
 
@@ -108,6 +109,19 @@ export function oauthProviderProblems(
 
   const secretProblem = clientSecretEnvProblem(provider.clientSecretEnv);
   if (secretProblem) problems.push(secretProblem);
+
+  if (!secretProblem && provider.tokenUrl) {
+    try {
+      const pinProblem = secretHostProblem(
+        provider.clientSecretEnv,
+        new URL(provider.tokenUrl).hostname,
+        env,
+      );
+      if (pinProblem) problems.push(`tokenUrl: ${pinProblem}`);
+    } catch {
+      // An invalid tokenUrl is reported by the URL checks below.
+    }
+  }
 
   for (const field of PROVIDER_URL_FIELDS) {
     const value = provider[field];
