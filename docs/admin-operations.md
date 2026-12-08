@@ -500,6 +500,14 @@ covered.
   different period under the same name. The window-neutral fields beside them (`newUsers`,
   `loginSuccess`, `loginFailed`, `successRate`, `otpUsage`, `passkeyUsage`) cover the
   requested window. `totalUsers`, `activeSessions` and `databaseSize` are current totals.
+- **Lifetime metrics.** `/internal/metrics/lifetime` takes no range. It answers `usersCreated`,
+  `loginSuccess`, `loginFailed`, `successRate`, `otpUsage`, `passkeyUsage` and `events` since
+  the deployment started counting, using the same event types as the dashboard metrics. The
+  totals live in `lifetime_totals`, which triggers move forward on every insert into
+  `auth_events` and `users`, so audit retention (`AUDIT_RETENTION_DAYS`) and deleted users do
+  not lower them. A guard refuses any other write to the table. The totals start from the rows
+  present when the migration runs, and `countedSince` is the earliest row they cover: when
+  retention pruned events before the upgrade, it is later than the deployment's first day.
 - **Security anomalies.** Failed and suspicious events in the window, newest first, paged with
   `limit` (at most 200, the default) and `offset`. `total` counts every match in the window,
   not just the page. Two kinds of row are left out of the feed, though they stay in the audit

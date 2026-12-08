@@ -13,10 +13,15 @@ import {
 } from '../../../src/controllers/internalMetrics.js';
 import { EXPECTED_FRICTION } from '../../../src/controllers/internalSecurity.js';
 import { getFunnelMetrics } from '../../../src/services/funnelMetrics.js';
+import { getLifetimeMetrics } from '../../../src/services/lifetimeMetrics.js';
 import { getSignInMetrics } from '../../../src/services/signInMetrics.js';
 
 vi.mock('../../../src/services/funnelMetrics.js', () => ({
   getFunnelMetrics: vi.fn(),
+}));
+
+vi.mock('../../../src/services/lifetimeMetrics.js', () => ({
+  getLifetimeMetrics: vi.fn(),
 }));
 
 vi.mock('../../../src/services/signInMetrics.js', async (importOriginal) => {
@@ -793,5 +798,35 @@ describe('GET /internal/metrics/dashboard (additional branches)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.successRate24h).toBe(0);
+  });
+});
+
+describe('GET /internal/metrics/lifetime', () => {
+  it('returns the lifetime totals', async () => {
+    const totals = {
+      countedSince: '2026-01-02T03:04:05.000Z',
+      usersCreated: 120,
+      loginSuccess: 900,
+      loginFailed: 100,
+      successRate: 0.9,
+      otpUsage: 300,
+      passkeyUsage: 500,
+      events: 4000,
+    };
+    vi.mocked(getLifetimeMetrics).mockResolvedValue(totals);
+
+    const res = await request(app).get('/internal/metrics/lifetime');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(totals);
+  });
+
+  it('returns 500 when the totals cannot be read', async () => {
+    vi.mocked(getLifetimeMetrics).mockRejectedValue(new Error('db down'));
+
+    const res = await request(app).get('/internal/metrics/lifetime');
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to read lifetime metrics' });
   });
 });
