@@ -8,14 +8,17 @@ Seamless Auth API is a security-sensitive project used to protect authentication
 
 ## Supported Versions
 
-Seamless Auth API is pre-1.0. Security fixes land on `main` and ship in the next release of the
-latest minor line. Older minor lines do not receive backports, so the fix for a vulnerability is
-to upgrade.
+Seamless Auth API is pre-1.0. Only the latest minor release line receives security fixes. Fixes
+land on `main` and ship in the next release of that line. Older minor lines get no backports, so
+the fix for a vulnerability is to upgrade.
 
-| Version          | Supported |
-| ---------------- | --------- |
-| 0.24.x (latest)  | Yes       |
-| 0.23.x and older | No        |
+| Version                          | Supported |
+| -------------------------------- | --------- |
+| Latest minor release line        | Yes       |
+| Every earlier minor release line | No        |
+
+The [GitHub Releases page](https://github.com/fells-code/seamless-auth-api/releases) shows which
+release is the latest.
 
 Under 0.x a minor release can contain breaking changes. Read the
 [CHANGELOG](./CHANGELOG.md) before upgrading across a minor version.
