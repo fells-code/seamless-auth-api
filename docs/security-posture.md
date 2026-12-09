@@ -265,14 +265,15 @@ again (see [Account recovery](account-recovery.md#coming-back-after-the-delay)).
 Every continuation endpoint that sends an OTP code or a magic link, or verifies a code, is behind
 the OTP or magic-link rate limiters, which are keyed per IP, per identity and attempt, and per identity
 across attempts (see [Code and link sends per address](#code-and-link-sends-per-address)), so
-replay cannot be used to generate OTPs in bulk. Three endpoints that accept an ephemeral token
-have only the global per-IP limiter: `POST /webauthn/login/start`, `POST /webauthn/login/finish`
-and `GET /magic-link/check`. None of them sends a message. Each call to
-`/webauthn/login/start` for an account with a passkey stores a new `webauthn_challenges` row
-(the attempt's earlier challenge is marked spent, and no job deletes either), and for an
-account with no usable passkey it records `login_failed`, which counts toward that account's
-lockout. Moving them behind the flow
-limiters is tracked in [issue #600](https://github.com/fells-code/seamless-auth-api/issues/600).
+replay cannot be used to generate OTPs in bulk. The three endpoints that accept an ephemeral
+token without sending a message have flow limiters of their own since 0.25.0, on top of the
+global per-IP limiter. `POST /webauthn/login/start` and `POST /webauthn/login/finish` are
+limited per attempt (10 per window) and per network location (ten times
+`flow_rate_limits.otp.perIp`). `GET /magic-link/check` is limited per attempt (300 per window,
+enough to poll for the whole life of a link). None of them has a cap across an account's
+attempts, since a stranger could spend that cap to block the owner. A passkey sign-in start
+that matches no credential records `webauthn_login_failed`, which does not count toward lockout,
+and issuing a challenge deletes the user's spent and expired `webauthn_challenges` rows.
 An ephemeral token also cannot be exchanged for anything
 on its own: it authorizes a continuation step that still requires the OTP code, the magic-link
 token, or a WebAuthn assertion.
@@ -637,7 +638,7 @@ be read, the account is treated as locked (see [An unknown count means locked](#
 ## Code and link sends per address
 
 **Posture: one attempt cannot spend another attempt's send allowance or void its magic links.
-OTP codes are one per account and channel, so a new code from any attempt replaces the last.**
+OTP codes are stored per attempt, so one attempt's send does not replace another's code.**
 
 The same thing that makes lockout a denial-of-service lever applies to message sends: `/login`
 mints an ephemeral token from an address alone, so anyone can start attempts for someone else's
@@ -655,16 +656,13 @@ methods unavailable to the owner.
   10; the magic link cap equals `magicLink.perIp`, so one location can just reach it.
 - **Links.** Requesting a magic link expires only earlier links from the same attempt. A link
   another attempt is waiting on stays usable until it expires or is used.
-- **Codes.** An account holds one pending email code and one pending phone code, stored on the
-  user row ([`src/utils/otp.ts`](../src/utils/otp.ts)). Every send for that channel, from any
-  attempt, replaces it, so a code the owner received stops working as soon as someone else's
-  attempt sends another, and the owner has to request a new one. The per-attempt and
-  per-address limits above bound how often that can happen. Per-attempt codes are tracked in
-  [issue #600](https://github.com/fells-code/seamless-auth-api/issues/600).
+- **Codes.** Since 0.25.0 each code is stored hashed in the `one_time_codes` table, keyed by
+  account, channel and the attempt that asked for it ([`src/utils/otp.ts`](../src/utils/otp.ts)).
+  Sending again replaces only that attempt's code, and a code verifies only on the attempt that
+  requested it, so another attempt's send cannot void the code the owner is waiting on.
 
-What remains: a stranger can void the owner's pending code with each send, up to the per-address
-cap. A stranger with several network locations can fill that cap for the window, and the owner
-then waits it out, as with lockout. Wrong codes from every attempt still
+What remains: a stranger with several network locations can fill the per-address cap for the
+window, and the owner then waits it out, as with lockout. Wrong codes from every attempt still
 count toward lockout together, because lockout is per account (see [Account lockout](#account-lockout)).
 
 ## Recovery codes and lockout
