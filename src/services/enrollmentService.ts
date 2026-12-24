@@ -19,6 +19,7 @@ import { allowedRedirect } from '../lib/redirectAllowlist.js';
 import { Credential } from '../models/credentials.js';
 import { getSequelize } from '../models/index.js';
 import { User } from '../models/users.js';
+import { escapeLike } from '../utils/escapeLike.js';
 import { DeliveryError } from './deliveryError.js';
 import { getLoginPolicy } from './loginPolicyService.js';
 import { sendEnrollmentInviteEmail } from './messagingService.js';
@@ -70,10 +71,6 @@ export function enrollmentStatus(credentialCount: number): EnrollmentStatus {
   if (credentialCount === 0) return 'none';
   if (credentialCount === 1) return 'one';
   return 'two_or_more';
-}
-
-function escapeLike(value: string) {
-  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
 /**

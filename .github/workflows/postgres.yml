@@ -17,6 +17,7 @@ on:
       - 'src/services/auditExport.ts'
       - 'src/services/auditIntegrity.ts'
       - 'src/services/auditRetention.ts'
+      - 'src/services/adminListQueries.ts'
       - 'src/services/coverageReport.ts'
       - 'src/services/enrollmentService.ts'
       - 'src/services/funnelMetrics.ts'

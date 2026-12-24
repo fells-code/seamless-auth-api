@@ -1667,13 +1667,9 @@ describe('session lists', () => {
     const { client, child } = await family();
     const { token } = await admin();
 
-    // Newest rows come last, and the route takes at most a page at a time.
-    const first = await request(app)
-      .get('/admin/sessions?limit=1')
-      .set('Authorization', `Bearer ${token}`);
-    const offset = Math.max(first.body.total - 50, 0);
+    // Most recently used first, so the new session is on the first page.
     const res = await request(app)
-      .get(`/admin/sessions?limit=50&offset=${offset}`)
+      .get('/admin/sessions?limit=50')
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(200);

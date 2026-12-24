@@ -4,6 +4,7 @@
  * See LICENSE file in the project root for full license information
  */
 
+import { SessionListResponseSchema, UsersListResponseSchema } from '@seamless-auth/types';
 import { z } from 'zod';
 
 export {
@@ -13,6 +14,18 @@ export {
   ImportUsersResponseSchema,
   UserResponseSchema,
 } from '@seamless-auth/types';
+
+const AppliedFiltersSchema = z
+  .array(z.string())
+  .describe('Query parameters that shaped the result. A parameter missing here was ignored.');
+
+export const AdminUserListResponseSchema = UsersListResponseSchema.extend({
+  appliedFilters: AppliedFiltersSchema,
+});
+
+export const AdminSessionListResponseSchema = SessionListResponseSchema.extend({
+  appliedFilters: AppliedFiltersSchema,
+});
 
 // Validation failures on the user endpoints carry a `details` payload naming what was
 // rejected, which a plain error schema would strip before it reached the caller.

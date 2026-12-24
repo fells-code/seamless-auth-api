@@ -167,6 +167,35 @@ its own session like the console does. With no passkey or TOTP enrolled, an admi
 these writes at all; enroll one first. A long run such as a user import in many batches has to
 step up again when the five-minute window lapses.
 
+## Filtering Users And Sessions
+
+`GET /admin/users` and `GET /admin/sessions` filter and sort every row, not only the returned
+page. Filters combine, `total` counts every match, and `limit` goes up to 100.
+
+| `GET /admin/users` | Matches                                                                           |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `search`           | Email or phone contains the term                                                  |
+| `role`             | Holds exactly this role                                                           |
+| `verified`         | `true` or `false`                                                                 |
+| `activeSession`    | `true` for users holding a session that can still be used, `false` for the rest   |
+| `signedInSince`    | Last sign-in at or after this ISO 8601 instant                                    |
+| `notSignedInSince` | No sign-in since this instant, including users who never signed in                |
+| `neverSignedIn`    | `true` for users with no recorded sign-in                                         |
+| `sort`             | `email`, `verified`, `lastLogin` or `createdAt`, with `order=asc` or `order=desc` |
+
+| `GET /admin/sessions`       | Matches                                                                    |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `search`                    | IP address, user agent or device name contains the term                    |
+| `usedSince`, `notUsedSince` | Last used at or after, or before, this instant                             |
+| `expiresBefore`             | Expires before this instant                                                |
+| `sort`                      | `ipAddress`, `lastUsedAt` or `expiresAt`, with `order=asc` or `order=desc` |
+
+A refresh does not count as a sign-in, so a user who stays signed in for weeks has an old last
+sign-in. Use `activeSession=true` to find who is signed in now.
+
+The response lists the parameters it used in `appliedFilters`. An API without a filter ignores the
+parameter and returns every row, so check `appliedFilters` before relying on the result.
+
 ## Changing A User's Email Or Phone
 
 When `PATCH /admin/users/:userId` changes a user's email address or phone number, the API also:

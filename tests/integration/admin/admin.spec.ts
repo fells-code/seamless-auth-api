@@ -47,7 +47,38 @@ describe('GET /admin/users', () => {
     expect(res.body.users).toHaveLength(1);
     expect(res.body.total).toBe(1);
     expect(JSON.stringify(res.body)).not.toContain('challenge');
+    expect(res.body.appliedFilters).toEqual([]);
   });
+
+  it('names the filters it applied and leaves out the ones it does not know', async () => {
+    (User.findAll as any).mockResolvedValue([]);
+    (User.count as any).mockResolvedValue(0);
+
+    const res = await request(app).get(
+      '/admin/users?limit=100&role=admin&verified=false&sort=lastLogin&order=desc&unknown=1',
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.appliedFilters.sort()).toEqual(['role', 'sort', 'verified']);
+    expect(User.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        limit: 100,
+        order: [
+          ['lastLogin', 'DESC NULLS LAST'],
+          ['id', 'ASC'],
+        ],
+      }),
+    );
+  });
+
+  it.each(['sort=phone', 'order=up', 'signedInSince=yesterday', 'verified=maybe', 'limit=101'])(
+    'refuses %s',
+    async (query) => {
+      const res = await request(app).get(`/admin/users?${query}`);
+
+      expect(res.status).toBe(400);
+    },
+  );
 });
 
 describe('DELETE /admin/users', () => {
@@ -1141,7 +1172,7 @@ describe('GET /admin/users (additional branches)', () => {
 
     expect(res.status).toBe(200);
     const where = (User.findAll as any).mock.calls[0][0].where;
-    expect(where[Op.or]).toBeDefined();
+    expect(where[Op.and][0][Op.or]).toBeDefined();
   });
 
   it('returns an empty list when findAll resolves null', async () => {
@@ -1185,7 +1216,7 @@ describe('GET /admin/users (additional branches)', () => {
 
     expect(res.status).toBe(200);
     const where = (User.findAll as any).mock.calls[0][0].where;
-    expect(where[Op.or]).toEqual([
+    expect(where[Op.and][0][Op.or]).toEqual([
       { email: { [Op.iLike]: '%ada%' } },
       { phone: { [Op.iLike]: '%ada%' } },
     ]);

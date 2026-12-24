@@ -6248,7 +6248,7 @@ export interface paths {
     };
     /**
      * List users (internal)
-     * @description Returns a window of users. `total` counts every user matching `search`, not the returned page.
+     * @description Returns a window of users, oldest account first unless `sort` is given. Filters combine, and `total` counts every user matching them, not the returned page. `appliedFilters` names the parameters that shaped the result.
      */
     get: {
       parameters: {
@@ -6256,6 +6256,14 @@ export interface paths {
           limit?: number;
           offset?: number | null;
           search?: string;
+          role?: string;
+          verified?: boolean | ('true' | 'false');
+          activeSession?: boolean | ('true' | 'false');
+          signedInSince?: string;
+          notSignedInSince?: string;
+          neverSignedIn?: boolean | ('true' | 'false');
+          sort?: 'email' | 'verified' | 'lastLogin' | 'createdAt';
+          order?: 'asc' | 'desc';
         };
         header?: never;
         path?: never;
@@ -6274,7 +6282,10 @@ export interface paths {
              *       "users": [
              *         null
              *       ],
-             *       "total": 0
+             *       "total": 0,
+             *       "appliedFilters": [
+             *         null
+             *       ]
              *     }
              */
             'application/json': {
@@ -6297,6 +6308,8 @@ export interface paths {
                 updatedAt?: string | null;
               }[];
               total: number;
+              /** @description Query parameters that shaped the result. A parameter missing here was ignored. */
+              appliedFilters: string[];
             };
           };
         };
@@ -8628,11 +8641,21 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /**
+     * List live sessions
+     * @description Returns a window of live sessions, most recently used first unless `sort` is given. Filters combine, and `total` counts every session matching them. `appliedFilters` names the parameters that shaped the result.
+     */
     get: {
       parameters: {
         query?: {
           limit?: number;
           offset?: number | null;
+          search?: string;
+          usedSince?: string;
+          notUsedSince?: string;
+          expiresBefore?: string;
+          sort?: 'ipAddress' | 'lastUsedAt' | 'expiresAt';
+          order?: 'asc' | 'desc';
         };
         header?: never;
         path?: never;
@@ -8651,7 +8674,10 @@ export interface paths {
              *       "sessions": [
              *         null
              *       ],
-             *       "total": 0
+             *       "total": 0,
+             *       "appliedFilters": [
+             *         null
+             *       ]
              *     }
              */
             'application/json': {
@@ -8668,6 +8694,8 @@ export interface paths {
                 exchangeGrantType?: string | null;
               }[];
               total: number;
+              /** @description Query parameters that shaped the result. A parameter missing here was ignored. */
+              appliedFilters: string[];
             };
           };
         };
