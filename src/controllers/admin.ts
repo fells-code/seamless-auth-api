@@ -16,7 +16,7 @@ import { getSequelize } from '../models/index.js';
 import { Session } from '../models/sessions.js';
 import { TotpCredential } from '../models/totpCredentials.js';
 import { User } from '../models/users.js';
-import { AdminUserListQuerySchema } from '../schemas/admin.query.js';
+import { AdminSessionListQuerySchema, AdminUserListQuerySchema } from '../schemas/admin.query.js';
 import {
   CreateUserSchema,
   DeviceReplacementRecoverySchema,
@@ -26,6 +26,13 @@ import {
 import { authEventTypesFor, SUSPICIOUS_EVENT_TYPES } from '../schemas/authEvent.types.js';
 import { AuthEventQuerySchema } from '../schemas/internal.query.js';
 import { refuseLastAdminChange, wouldLeaveNoAdmin } from '../services/adminContinuity.js';
+import {
+  appliedFilters,
+  sessionListOrder,
+  sessionListWhere,
+  userListOrder,
+  userListWhere,
+} from '../services/adminListQueries.js';
 import {
   serializeApiUser,
   serializeCredential,
@@ -99,19 +106,11 @@ export const getUsers = async (req: ServiceRequest, res: Response) => {
   // Re-parsed rather than read straight off `req.query`: `defineRoute` has already
   // validated it, so this cannot fail, and it is how the coerced numbers recover their
   // types on an Express query whose values are otherwise strings.
-  const { limit, offset, search } = AdminUserListQuerySchema.parse(req.query);
-
-  const where: WhereOptions<User> = search
-    ? {
-        [Op.or]: [
-          { email: { [Op.iLike]: `%${search}%` } },
-          { phone: { [Op.iLike]: `%${search}%` } },
-        ],
-      }
-    : {};
+  const query = AdminUserListQuerySchema.parse(req.query);
+  const where = userListWhere(query);
 
   const [users, total] = await Promise.all([
-    await User.findAll({
+    User.findAll({
       where,
       attributes: [
         'id',
@@ -126,8 +125,9 @@ export const getUsers = async (req: ServiceRequest, res: Response) => {
         'createdAt',
         'updatedAt',
       ],
-      limit,
-      offset,
+      order: userListOrder(query),
+      limit: query.limit,
+      offset: query.offset,
     }),
     User.count({ where }),
   ]);
@@ -135,6 +135,7 @@ export const getUsers = async (req: ServiceRequest, res: Response) => {
   return res.json({
     users: (users ?? []).map(serializeApiUser),
     total,
+    appliedFilters: appliedFilters(query),
   });
 };
 
@@ -684,30 +685,24 @@ export const recoverUserForDeviceReplacement = async (req: RouteRequest, res: Re
 };
 
 export const listAllSessions = async (req: Request, res: Response) => {
-  const { limit = 10, offset = 0 } = req.query;
-
-  const now = new Date();
-
-  const where = {
-    revokedAt: null,
-    replacedBySessionId: null,
-    expiresAt: {
-      [Op.gt]: now,
-    },
-  };
+  const query = AdminSessionListQuerySchema.parse(req.query);
+  const where = sessionListWhere(query);
 
   const [sessions, total] = await Promise.all([
     Session.findAll({
-      where: where,
-      limit: Number(limit),
-      offset: Number(offset),
+      where,
+      order: sessionListOrder(query),
+      limit: query.limit,
+      offset: query.offset,
     }),
     Session.count({ where }),
   ]);
 
-  const response = sessions.map((session) => serializeSession(session));
-
-  return res.json({ sessions: response, total });
+  return res.json({
+    sessions: sessions.map((session) => serializeSession(session)),
+    total,
+    appliedFilters: appliedFilters(query),
+  });
 };
 
 export const getDatabaseSize = async () => {

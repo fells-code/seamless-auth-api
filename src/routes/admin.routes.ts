@@ -53,6 +53,7 @@ import { createRouter } from '../lib/createRouter.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
 import { requireStepUp } from '../middleware/requireStepUp.js';
 import {
+  AdminSessionListQuerySchema,
   AdminUserListQuerySchema,
   AuthEventExportQuerySchema,
   UserIdParamSchema,
@@ -64,8 +65,10 @@ import {
   UpdateUserSchema,
 } from '../schemas/admin.requests.js';
 import {
+  AdminSessionListResponseSchema,
   AdminUserAnomaliesResponseSchema,
   AdminUserDetailResponseSchema,
+  AdminUserListResponseSchema,
   AdminValidationErrorSchema,
   AuditIntegrityResponseSchema,
   DeviceReplacementRecoveryResponseSchema,
@@ -83,12 +86,8 @@ import {
   EnrollmentInviteResponseSchema,
 } from '../schemas/enrollment.js';
 import { ErrorSchema, InternalErrorSchema, MessageSchema } from '../schemas/generic.responses.js';
-import { AuthEventQuerySchema, PaginationQuerySchema } from '../schemas/internal.query.js';
-import {
-  AuthEventsResponseSchema,
-  CredentialCountSchema,
-  UsersListResponseSchema,
-} from '../schemas/internal.responses.js';
+import { AuthEventQuerySchema } from '../schemas/internal.query.js';
+import { AuthEventsResponseSchema, CredentialCountSchema } from '../schemas/internal.responses.js';
 import {
   AddOrganizationMemberRequestSchema,
   AdminOrganizationListQuerySchema,
@@ -614,14 +613,14 @@ adminRouter.get(
     auth: 'access',
     summary: 'List users (internal)',
     description:
-      'Returns a window of users. `total` counts every user matching `search`, not the returned page.',
+      'Returns a window of users, oldest account first unless `sort` is given. Filters combine, and `total` counts every user matching them, not the returned page. `appliedFilters` names the parameters that shaped the result.',
     tags: ['Admin'],
     middleware: [requireAdmin('read')],
 
     schemas: {
       query: AdminUserListQuerySchema,
       response: {
-        200: UsersListResponseSchema,
+        200: AdminUserListResponseSchema,
         500: InternalErrorSchema,
       },
     },
@@ -846,12 +845,15 @@ adminRouter.get(
   '/sessions',
   {
     auth: 'access',
+    summary: 'List live sessions',
+    description:
+      'Returns a window of live sessions, most recently used first unless `sort` is given. Filters combine, and `total` counts every session matching them. `appliedFilters` names the parameters that shaped the result.',
     tags: ['Admin'],
     middleware: [requireAdmin('read')],
     schemas: {
-      query: PaginationQuerySchema,
+      query: AdminSessionListQuerySchema,
       response: {
-        200: SessionListResponseSchema,
+        200: AdminSessionListResponseSchema,
       },
     },
   },

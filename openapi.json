@@ -6591,7 +6591,7 @@
     "/admin/users": {
       "get": {
         "summary": "List users (internal)",
-        "description": "Returns a window of users. `total` counts every user matching `search`, not the returned page.",
+        "description": "Returns a window of users, oldest account first unless `sort` is given. Filters combine, and `total` counts every user matching them, not the returned page. `appliedFilters` names the parameters that shaped the result.",
         "tags": ["Admin"],
         "security": [{ "bearerAuth": [] }],
         "parameters": [
@@ -6612,6 +6612,60 @@
             "required": false,
             "name": "search",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "required": false,
+            "name": "role",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [{ "type": "boolean" }, { "type": "string", "enum": ["true", "false"] }]
+            },
+            "required": false,
+            "name": "verified",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [{ "type": "boolean" }, { "type": "string", "enum": ["true", "false"] }]
+            },
+            "required": false,
+            "name": "activeSession",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "signedInSince",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "notSignedInSince",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [{ "type": "boolean" }, { "type": "string", "enum": ["true", "false"] }]
+            },
+            "required": false,
+            "name": "neverSignedIn",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["email", "verified", "lastLogin", "createdAt"] },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "asc" },
+            "required": false,
+            "name": "order",
+            "in": "query"
           }
         ],
         "responses": {
@@ -6619,7 +6673,7 @@
             "description": "HTTP 200",
             "content": {
               "application/json": {
-                "example": { "users": [null], "total": 0 },
+                "example": { "users": [null], "total": 0, "appliedFilters": [null] },
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6659,9 +6713,14 @@
                         "additionalProperties": false
                       }
                     },
-                    "total": { "type": "number" }
+                    "total": { "type": "number" },
+                    "appliedFilters": {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "description": "Query parameters that shaped the result. A parameter missing here was ignored."
+                    }
                   },
-                  "required": ["users", "total"]
+                  "required": ["users", "total", "appliedFilters"]
                 }
               }
             }
@@ -9056,6 +9115,8 @@
     },
     "/admin/sessions": {
       "get": {
+        "summary": "List live sessions",
+        "description": "Returns a window of live sessions, most recently used first unless `sort` is given. Filters combine, and `total` counts every session matching them. `appliedFilters` names the parameters that shaped the result.",
         "tags": ["Admin"],
         "security": [{ "bearerAuth": [] }],
         "parameters": [
@@ -9070,6 +9131,42 @@
             "required": false,
             "name": "offset",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "usedSince",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "notUsedSince",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "expiresBefore",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["ipAddress", "lastUsedAt", "expiresAt"] },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "asc" },
+            "required": false,
+            "name": "order",
+            "in": "query"
           }
         ],
         "responses": {
@@ -9077,7 +9174,7 @@
             "description": "HTTP 200",
             "content": {
               "application/json": {
-                "example": { "sessions": [null], "total": 0 },
+                "example": { "sessions": [null], "total": 0, "appliedFilters": [null] },
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -9100,9 +9197,14 @@
                         "required": ["id", "lastUsedAt", "expiresAt", "current"]
                       }
                     },
-                    "total": { "type": "number" }
+                    "total": { "type": "number" },
+                    "appliedFilters": {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "description": "Query parameters that shaped the result. A parameter missing here was ignored."
+                    }
                   },
-                  "required": ["sessions", "total"]
+                  "required": ["sessions", "total", "appliedFilters"]
                 }
               }
             }
