@@ -329,7 +329,7 @@ and the origin-derived API base all agree) in a dedicated stage (see the `admin-
 in [`Dockerfile`](../Dockerfile)). Bump the dashboard shipped to tenants by raising the
 `SEAMLESS_ADMIN_DASHBOARD_REF` build ARG; the new version then flows to tenants through the normal
 upstream auth-image release. The ref is the full commit SHA of the dashboard release tag
-`v0.16.0` (`2281e29f7373e5ab5163fdf69d7b61f0ddcabdbd`), because a tag can be moved and a SHA
+`v0.16.1` (`f35135e698aa32f58c0dd6df29ec1ee1d9d5ad49`), because a tag can be moved and a SHA
 cannot. The build refuses a ref that is not a full SHA and checks the checked-out commit against
 it. To bump, resolve the new tag with
 `git ls-remote https://github.com/fells-code/seamless-auth-admin-dashboard refs/tags/<tag>`
