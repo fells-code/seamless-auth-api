@@ -1,5 +1,16 @@
 # seamless-auth-api
 
+## 0.26.0
+
+### Minor Changes
+
+- fe8dff1: `GET /admin/users` and `GET /admin/sessions` filter and sort across every row. Users filter by role, verification, live session, and last sign-in (`signedInSince`, `notSignedInSince`, `neverSignedIn`). Sessions gain `search`, `usedSince`, `notUsedSince` and `expiresBefore`. Both take `sort` and `order`, and answer with `appliedFilters`, the parameters that shaped the result. Both lists now have a stable order, so a row no longer repeats or goes missing between pages, and `%` and `_` in a user search match literally.
+
+### Patch Changes
+
+- 4f95dd4: The admin console served at `/console` is now dashboard v0.16.1. Users and Sessions filter across every row using the new list parameters, including "Signed in now" for users with a live session, and the Users, Sessions, Events, Organizations and Enrollment tables show 10, 25, 50 or 100 rows per page. It also updates `es-toolkit`, bundled with the charts, for GHSA-mc5p-3gj7-h877. Table rows, navigation links, tabs and filter chips show their hover, focus and selected colors again, and the pinned Actions column no longer covers the column filters on narrow windows.
+- 1aed217: Updates `axios` to 1.23.0 (GHSA-26pv-57r2-4g6r and GHSA-6746-99mh-37fc, high) and `semver` to 7.8.6 (GHSA-rfgr-cjwv-66j6, moderate). `axios` is installed through the Twilio messaging package.
+
 ## 0.25.0
 
 ### Minor Changes
